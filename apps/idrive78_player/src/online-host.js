@@ -11,6 +11,7 @@
  *       states: ['home', ...],       // the app's RHMI host states by name, the entry state first
  *       log: (text) => {},           // optional, else the SDK logger
  *       onReady(rhmiApp, hosts) {},  // hosts = { home: <state>, ... }; may return a promise
+ *       onShown() {},                // optional: the app went from hidden to visible
  *       onHidden() {},               // optional: the app went from visible to hidden (below)
  *       onShutdown(reason) {},       // optional, may return a promise: then the bundles go and the process exits
  *       alwaysActive: false,         // optional: ACTIVE at every start, a start for no screen too (a recorder)
@@ -143,6 +144,9 @@ class Host extends OnlineApp {
         if (this._shutdownPromise || this._visible === visible) return;
         this._visible = visible;
         this._say(`host: screen ${visible ? 'visible' : 'hidden'}`);
+        if (visible && this._opts.onShown) {
+            Promise.resolve().then(this._opts.onShown).catch((e) => this._say(`host: onShown failed: ${errText(e)}`));
+        }
         if (!visible && this._opts.onHidden) {
             Promise.resolve().then(this._opts.onHidden).catch((e) => this._say(`host: onHidden failed: ${errText(e)}`));
         }

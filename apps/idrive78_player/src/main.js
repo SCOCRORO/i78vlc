@@ -465,6 +465,12 @@ function bootOap() {
                 if (inst) inst.carAudio.setProxies(pair[0], pair[1]);
             }).catch(function (e) { log.warn('AudioManager unavailable: ' + e); });
         },
+        onShown: function () {
+            if (inst) {
+                inst.safety.setVisible(true);
+                inst.redraw();
+            }
+        },
         onHidden: function () {
             if (inst) inst.safety.setVisible(false);
         },
