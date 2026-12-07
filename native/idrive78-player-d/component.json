@@ -1,7 +1,7 @@
 {
   "id": "idrive78-player-d",
   "kind": "tool",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "iDrive 7/8 Video Player Engine",
   "description": "Native FFmpeg/MSDK decoder, SmartX CarLife audio and read-only USB scanner.",
   "mguHmi": ["ID7", "ID8"],

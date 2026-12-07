@@ -62,7 +62,7 @@ def pack_tool():
     for uspec in comp.get('units', []):
         src = os.path.normpath(os.path.join(tool_dir, uspec['from']))
         data = open(src, 'rb').read()
-        members.append((uspec['from'], data, 0o644))
+        members.append(('units/' + uspec['name'], data, 0o644))
 
     comp_bytes = (json.dumps(comp, indent=2) + '\n').encode('utf-8')
     members.insert(0, ('component.json', comp_bytes, 0o644))
