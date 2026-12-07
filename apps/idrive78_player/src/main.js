@@ -517,7 +517,8 @@ function bootOap() {
     });
 }
 
-if (require.main === module && !process.env.IDRIVE78_NO_AUTOSTART) {
+const isMainEntry = typeof require.main === 'undefined' || require.main === module;
+if (isMainEntry && !process.env.IDRIVE78_NO_AUTOSTART) {
     let hasSdk = false;
     try { require('oap-sdk/src/core/OnlineApp.js'); hasSdk = true; } catch (_) {}
     if (hasSdk) bootOap();

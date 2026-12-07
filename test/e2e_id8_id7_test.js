@@ -5,6 +5,7 @@
  * including live OP_VIDEO (19) pointing at /dev/shm/mgu-video-idrive78.
  */
 const assert = require('assert');
+const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -126,6 +127,43 @@ mkdirp(OUT_DIR);
         }
     });
     console.log('PASS  oap_link module & require() check (' + mguApp.modules.length + ' modules verified)');
+})();
+
+/* 3c. Bundle entry gate: the OAP linker wraps every app module in the donor's
+ * browserify prelude, whose local require has no `.main`. v0.1.2 booted only on
+ * `require.main === module`, so the app shipped as a silent no-op (no render
+ * connection, blank page). This runs main.js inside that exact wrapper. */
+(function testBundleEntryGate() {
+    const PRELUDE = '(function e(t,n,r){function s(o,u){if(!n[o]){if(!t[o]){var a=typeof require=="function"&&require;' +
+        'if(!u&&a)return a(o,!0);throw new Error("Cannot find module \'"+o+"\'")}var f=n[o]={exports:{}};' +
+        't[o][0].call(f.exports,function(e){var n=t[o][1][e];return s(n?n:e)},f,f.exports,e,t,n,r)}return n[o].exports}' +
+        'for(var i=0;i<r.length;i++)s(r[i]);return s})';
+    const entry = fs.readFileSync(path.join(ROOT, 'apps/idrive78_player/src/main.js'), 'utf8');
+    const stubs = {
+        1: 'exports.RenderClient = function () {};',
+        2: 'module.exports = {};',
+        3: 'exports.createCarAudio = function () {};',
+        4: 'exports.createSafetyGuard = function () {};',
+        5: 'module.exports = {};',
+        6: 'module.exports = {};',
+        7: 'exports.getSDKLogger = function () { return { info: function () {}, warn: function () {} }; };',
+        8: 'module.exports = function () {};',
+        9: 'exports.createHost = function () { global.__idrive78_booted = true; };',
+    };
+    const deps = {
+        './mgu_render_client.js': 1, './record.js': 2, './car_audio.js': 3, './safety.js': 4, './ui.js': 5,
+        'oap-sdk/src/someip/someipBuilders': 6, 'oap-sdk/src/logging/logging': 7,
+        'oap-sdk/src/core/OnlineApp.js': 8, './online-host.js': 9,
+    };
+    const mods = Object.keys(stubs).map((id) =>
+        id + ':[function(require,module,exports){\n' + stubs[id] + '\n},{}]');
+    mods.push('10000:[function(require,module,exports){\n' + entry + '\n},' + JSON.stringify(deps) + ']');
+    const bundle = 'global.__idrive78_booted = false;\n' + PRELUDE + '({' + mods.join(',') + '},{},[10000]);\n' +
+        'if (!global.__idrive78_booted) { console.error("the app did not boot inside the OAP bundle"); process.exit(3); }\n';
+    const out = path.join(OUT_DIR, 'bundle_entry_gate.js');
+    fs.writeFileSync(out, bundle);
+    cp.execFileSync(process.execPath, [out], { stdio: 'pipe' });
+    console.log("PASS  bundle entry gate (main.js boots under the linker's prelude require)");
 })();
 
 /* 4. Generate real mgu-render/1 replay sessions for ID8 (2880x764) & ID7 (1796x632) */
