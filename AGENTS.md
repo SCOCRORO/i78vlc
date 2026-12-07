@@ -2,7 +2,7 @@
 
 1. **Zero fișiere proprietare BMW SDK:** Nu comite niciodată fișiere din `oap-sdk`, binare firmware sau `javascript/app.js` pre-linkat. Aplicația OAP se leagă împotriva donorului unității la build/deploy.
 2. **Compatibilitate ABI nativă (`ubuntu:18.04`, `x86-64`):**
-   - Orice binar C/C++ pentru MGU (`MGU18` / `MGU21`) trebuie compilat cu `-Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2`, `-static-libstdc++ -static-libgcc`, și simboluri `<= GLIBC_2.27`.
+   - Orice binar C/C++ pentru MGU (`MGU21` — iDrive 7 & iDrive 8 `x86-64`) trebuie compilat cu `-Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2`, `-static-libstdc++ -static-libgcc`, și simboluri `<= GLIBC_2.27`.
    - `libasound.so.2` se încarcă exclusiv prin `dlopen` la runtime.
    - Procesul de decodare/audio trebuie să arunce ireversibil privilegiile la `nobody` (`65534`) + `video` + `mgu_alsa` (`PR_SET_NO_NEW_PRIVS`) înainte de a deschide orice fișier sau URL.
    - Verifică `uname -m == x86_64` în scriptul `check` (exclude explicit `MGU22` `aarch64`).

@@ -1,10 +1,10 @@
 # i78vlc — iDrive 7 & 8 Universal Video Player („MGU VLC”)
 
-Player video universal pentru unitățile BMW **iDrive 8 (`MGU21`, `hwgen=21`, `x86-64`, `oap-mainapp21`)** și **iDrive 7 (`MGU18`)**, conceput pentru redare de pe **stick USB** cu suport extins de containere/codecuri, **Video in Motion (`VIM: ON`)**, decodare hardware **Intel MSDK** cu fallback automat software (**FFmpeg 6.1.2**) și ieșire audio nativă pe difuzoarele mașinii (**SmartX CarLife + AudioManager `287 -> 1024`**).
+Player video universal pentru unitățile BMW **MGU21** (**iDrive 8** cu `oap-mainapp21` și **iDrive 7** cu `oap-mainapp`, `x86-64`, `hwgen=21`), conceput pentru redare de pe **stick USB** cu suport extins de containere/codecuri, **Video in Motion (`VIM: ON`)**, decodare hardware **Intel MSDK** cu fallback automat software (**FFmpeg 6.1.2**) și ieșire audio nativă pe difuzoarele mașinii (**SmartX CarLife + AudioManager `287 -> 1024`**).
 
-> **Compatibilitate iDrive 8 (`MGU21` vs `MGU22`):**
-> - **Suportat:** `MGU21` (`x86-64`, `oap-mainapp21`, cu MGU Store / SCOC Store și `/dev/dri/renderD128`).
-> - **Nesuportat:** `MGU22` (`aarch64` Snapdragon SA8155, rulează HMI8 nativ fără `oap-mainapp21` / MGU Store).
+> **Compatibilitate MGU21 (iDrive 7 & iDrive 8) vs MGU22:**
+> - **Suportat (`MGU21`, `x86-64`):** atât **iDrive 7** (`oap-mainapp`), cât și **iDrive 8** (`oap-mainapp21`, cu MGU Store / SCOC Store și `/dev/dri/renderD128`).
+> - **Nesuportat (`MGU22`, `aarch64`):** unitățile ulterioare Qualcomm Snapdragon SA8155 (`SP21 / G70`, rulează HMI8 nativ fără `oap-mainapp21` / MGU Store).
 
 ---
 
@@ -129,7 +129,7 @@ echo "node --check OK"
 
 ---
 
-## Testare pe Mașină (iDrive 8 MGU21 / iDrive 7)
+## Testare pe Mașină (iDrive 8 & iDrive 7 — MGU21)
 
 ### Pregătire stick USB și instalare
 
@@ -161,7 +161,7 @@ echo "node --check OK"
 
 - [ ] **Scanare USB:** Aplicația pornește și listează fișierele video din `<USB>/Filme/`, sortate natural, ignorând `mgu-repo/`.
 - [ ] **Decodare & Imagine (`2880x764` pe ID8):** Video-ul se afișează centrat; verifică `H.264 (.mp4)`, `HEVC (.mkv)`, `VP8/VP9 (.webm)`, `AVI`, `TS`, `WMV`.
-- [ ] **Audio în difuzoare (critică pe ID8 MGU21):** Sunetul intră automat pe sistemul audio al mașinii (SmartX `CarLifeMedia_CF_48_STEREO` + AudioManager `287 -> 1024`) și revine la radio/media la ieșirea din aplicație.
+- [ ] **Audio în difuzoare (critică pe ID8):** Sunetul intră automat pe sistemul audio al mașinii (SmartX `CarLifeMedia_CF_48_STEREO` + AudioManager `287 -> 1024`) și revine la radio/media la ieșirea din aplicație.
 - [ ] **Controale OSD & iDrive Controller:** Play/Pause, Seek `±15s` / `±60s`, Next/Prev, schimbare pistă audio (pe `.mkv` multi-track), `Gain` / `EVEN` DSP, subtitrare `.srt`.
 - [ ] **Video in Motion (`VIM`):**
   - Cu `VIM: ON` -> la viteză `> 5 km/h` imaginea rămâne activă.

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * main.js - OAP OnlineApp entrypoint for iDrive 8 (MGU21) & iDrive 7 (MGU18) Video Player.
+ * main.js - OAP OnlineApp entrypoint for iDrive 8 & iDrive 7 (MGU21) Video Player.
  * Node 8.16.2 compatible. Supports real OAP runtime (online-host.js + someipBuilders)
  * and headless/emulator testing via startApp(deps).
  */

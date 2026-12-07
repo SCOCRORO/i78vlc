@@ -4,7 +4,7 @@
 - **Versiune PRD:** `1.0.0`
 - **Data:** `2026-12-07`
 - **Status:** Draft aprobat pentru implementare Faza 1
-- **Platforme țintă:** BMW **iDrive 7 (`MGU18`)** și **iDrive 8 (`MGU21`, `hwgen=21`)** — arhitectură `x86-64`
+- **Platforme țintă:** BMW **MGU21** (**iDrive 7** `oap-mainapp` și **iDrive 8** `oap-mainapp21`, `x86-64`, `hwgen=21`)
 - **Distribuție:** MGU Store / SCOC Store (fără SSH manual pe mașină)
 
 ---
@@ -50,9 +50,9 @@ Analiza codului existent în ecosistem arată că piesele tehnice sunt deja dove
 
 | Platformă | Arhitectură | OS / libc | Rezoluție UI | Mod Renderer | Status în PRD |
 |---|---|---|---|---|---|
-| **iDrive 7 (`MGU18`)** | `x86-64` (Intel Apollo Lake) | Linux `4.14.x`, `glibc 2.27`, `/lib/ld-linux-x86-64.so.2`, Node `8.16.2` | `1920x720` (`embed` `1796x632` / `layer` `1790x638`) | `embed` + `layer` (`mgu-render/1`) | **In-Scope (Prioritar)** |
-| **iDrive 8 Early (`MGU21`, `hwgen=21`)** | `x86-64` | Linux `x86-64`, `glibc 2.27`, Node `8.16.2`, `oap-mainapp21` | `2880x960` (`app_area` `0,76,2880,764`) | Exclusiv `layer` (`mgu-render/1`) | **In-Scope (Prioritar)** |
-| **iDrive 8 Late (`MGU22`, SP21 / G70)** | `aarch64` (Qualcomm SA8155) | Linux `5.15.x`, `Hmi8`, PulseAudio + Cinemo | `2880x960` | Port separat necesar | **Out-of-Scope Faza 1–3** (blocat curat la `check` pe `uname -m != x86_64`; port `aarch64` în Faza 5 viitoare) |
+| **iDrive 7 (`MGU21`, `oap-mainapp`)** | `x86-64` (Intel Apollo Lake) | Linux `4.14.x`, `glibc 2.27`, `/lib/ld-linux-x86-64.so.2`, Node `8.16.2` | `1920x720` (`embed` `1796x632` / `layer` `1790x638`) | `embed` + `layer` (`mgu-render/1`) | **In-Scope (Prioritar)** |
+| **iDrive 8 (`MGU21`, `oap-mainapp21`, `hwgen=21`)** | `x86-64` (Intel Apollo Lake) | Linux `x86-64`, `glibc 2.27`, Node `8.16.2`, `oap-mainapp21` | `2880x960` (`app_area` `0,76,2880,764`) | Exclusiv `layer` (`mgu-render/1`) | **In-Scope (Prioritar)** |
+| **iDrive 8 / 8.5 Late (`MGU22`, SP21 / G70)** | `aarch64` (Qualcomm SA8155) | Linux `5.15.x`, `Hmi8`, PulseAudio + Cinemo | `2880x960` | Port separat necesar | **Out-of-Scope Faza 1–3** (blocat curat la `check` pe `uname -m != x86_64`; port `aarch64` în Faza 5 viitoare) |
 
 ---
 

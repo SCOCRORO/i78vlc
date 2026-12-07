@@ -1,4 +1,4 @@
-# Builds idrive78-player-engine inside ubuntu:18.04 (glibc 2.27, matching BMW MGU18/MGU21).
+# Builds idrive78-player-engine inside ubuntu:18.04 (glibc 2.27, matching BMW MGU21 ID7/ID8).
 SRC     ?= .
 OUT     ?= build/out
 FFMPEG  ?= build/ffmpeg

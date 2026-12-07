@@ -64,9 +64,9 @@ Acest document detaliază contractele tehnice între aplicația OAP (`apps/idriv
 
 ---
 
-## 4. Diferențe Runtime iDrive 7 vs. iDrive 8 (`MGU21`)
+## 4. Diferențe Runtime iDrive 7 vs. iDrive 8 (ambele pe `MGU21`)
 
-| Aspect | iDrive 7 (`MGU18`) | iDrive 8 (`MGU21`, `hwgen=21`) |
+| Aspect | iDrive 7 (`MGU21`, `oap-mainapp`) | iDrive 8 (`MGU21`, `oap-mainapp21`, `hwgen=21`) |
 |---|---|---|
 | Detectare unitate | `!/usr/lib/oap-mainapp21` | `/usr/lib/oap-mainapp21` prezent + `uname -m == x86_64` |
 | Renderer placement | `embed` (`1796x632`) sau `layer` (`1790x638`) | Exclusiv `layer` (`0,76,2880,764`) |
