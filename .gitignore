@@ -1,0 +1,11 @@
+build/
+dist/
+out/
+*.tgz
+*.mgu
+*.o
+*.a
+node_modules/
+oap-sdk/
+javascript/
+.DS_Store
