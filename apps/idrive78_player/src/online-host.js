@@ -52,6 +52,9 @@ class Host extends OnlineApp {
         this._shutdownPromise = null;
         this._visible = false;
         this._sawForeground = false;
+        this._screenReady = false;
+        this._screenPromise = null;
+        this._boundRhmi = null;
         this.on('initialized', () => this._appInitialized().catch((e) => this._say(`host: start failed: ${errText(e)}`)));
         this.on('entryPointExecute', (uuid) => this._onEntryPointExecute(uuid));
         this.on('changeVisibility', (data) => {
@@ -69,25 +72,8 @@ class Host extends OnlineApp {
             if (this._opts.alwaysActive) this.registerActive();
             return this.initialized();
         }
-        const states = this._opts.states;
         const foreground = this._startedForeground();
-        rhmi.on('applicationStackChanged', (stack) => {
-            const keys = stack && typeof stack === 'object' ? Object.keys(stack) : [];
-            if (!keys.length) return;
-            if (Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP')) this._shown();
-            else if (this._sawForeground) this._setVisible(false);
-        });
-        return Promise.resolve()
-            .then(() => {
-                states.forEach((name) => {
-                    this._hosts[name] = rhmi.getByName(name);
-                    if (!this._hosts[name]) throw new Error(`uiDescription has no ${name}`);
-                    this._hosts[name].on('visible', (ev) => { if (isTrue(ev && ev.visible)) this._shown(); });
-                });
-                return Promise.all(states.map((name) => this._hosts[name].updateResources()));
-            })
-            .then(() => this._opts.onReady(rhmi, this._hosts))
-            .then(() => this._registerEntryPoint(this._hosts[states[0]]))
+        return this._prepareScreen()
             .then(() => {
                 // ACTIVE before initialized(): iDrive 7's SDK reports the status set by then
                 if (foreground || this._opts.alwaysActive) this.registerActive();
@@ -99,6 +85,52 @@ class Host extends OnlineApp {
                 const uuid = this.getLastExecutedEntryPointUuid && this.getLastExecutedEntryPointUuid();
                 return uuid ? this._onEntryPointExecute(uuid) : undefined;
             });
+    }
+
+    /* A background OAP start has no RHMI application, so the first
+     * initialized event cannot build the screen or start the renderer. The
+     * manager can later deliver entryPointExecute when the user opens the
+     * app. Prepare the screen lazily at that point. */
+    _prepareScreen() {
+        if (this._screenReady) return Promise.resolve(this._hosts);
+        if (this._screenPromise) return this._screenPromise;
+        const rhmi = this.rhmiApplication;
+        if (!rhmi) return Promise.reject(new Error('no RhmiApplication while preparing screen'));
+        const states = this._opts.states;
+
+        if (this._boundRhmi !== rhmi) {
+            this._boundRhmi = rhmi;
+            rhmi.on('applicationStackChanged', (stack) => {
+                const keys = stack && typeof stack === 'object' ? Object.keys(stack) : [];
+                if (!keys.length) return;
+                if (Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP')) this._shown();
+                else if (this._sawForeground) this._setVisible(false);
+            });
+        }
+
+        this._screenPromise = Promise.resolve()
+            .then(() => {
+                states.forEach((name) => {
+                    if (!this._hosts[name]) {
+                        this._hosts[name] = rhmi.getByName(name);
+                        if (!this._hosts[name]) throw new Error(`uiDescription has no ${name}`);
+                        this._hosts[name].on('visible', (ev) => { if (isTrue(ev && ev.visible)) this._shown(); });
+                    }
+                });
+                return Promise.all(states.map((name) => this._hosts[name].updateResources()));
+            })
+            .then(() => this._opts.onReady(rhmi, this._hosts))
+            .then(() => this._registerEntryPoint(this._hosts[states[0]]))
+            .then(() => {
+                this._screenReady = true;
+                this._say('host: RHMI screen ready');
+                return this._hosts;
+            })
+            .catch((e) => {
+                this._screenPromise = null;
+                throw e;
+            });
+        return this._screenPromise;
     }
 
     _startedForeground() {
@@ -123,9 +155,12 @@ class Host extends OnlineApp {
     }
 
     _onEntryPointExecute(uuid) {
-        if (this._shutdownPromise || !this.rhmiApplication || !uuid) return Promise.resolve();
-        this._shown();
-        return Promise.resolve(this.rhmiApplication.openEntryState(uuid))
+        if (this._shutdownPromise || !uuid) return Promise.resolve();
+        return this._prepareScreen()
+            .then(() => {
+                this._shown();
+                return this.rhmiApplication.openEntryState(uuid);
+            })
             .catch((e) => this._say(`host: openEntryState failed: ${errText(e)}`));
     }
 

@@ -193,10 +193,18 @@ function renderFrame(state, boxW, boxH) {
         drawTextTop('Rescaneaza', refX + px(28), refY + px(13), px(26), THEME.text, 'bold');
         pushItem('refresh', refX, refY, refBtnW, refBtnH, { type: 'refresh' }, px(12));
 
-        const listY = headerH + px(24);
+        const noticeH = state.notice ? px(68) : 0;
+        const listY = headerH + px(24) + noticeH;
         const footerH = px(92);
         const listH = boxH - listY - footerH;
         const files = state.files || [];
+
+        if (state.notice) {
+            const ny = headerH + px(10);
+            rec.roundRect(pad, ny, boxW - pad * 2, px(56), px(10), THEME.accentSoft);
+            rec.strokeRoundRect(pad, ny, boxW - pad * 2, px(56), px(10), 1, THEME.accent);
+            drawTextTop(trunc(state.notice, isId8 ? 110 : 64), pad + px(18), ny + px(13), px(23), THEME.text, 'label');
+        }
 
         if (files.length === 0) {
             const ew = Math.min(boxW - pad * 2, px(1400));

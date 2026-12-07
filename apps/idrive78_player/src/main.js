@@ -97,6 +97,8 @@ function startApp(deps) {
         audioIdx: -1,
         audioLabel: '',
         audioShort: 'Audio',
+        audioError: '',
+        notice: '',
         videoId: VIDEO_ID,
     };
 
@@ -110,6 +112,8 @@ function startApp(deps) {
     let lastTapSide = null;
     let ctlSock = null;
     let ctlBuf = '';
+    let ctlRetryTimer = null;
+    let shuttingDown = false;
     let videoRegistered = false;
     let screenVisible = true;
     let gpuBox = { x: 0, y: 76, w: boxW, h: boxH };
@@ -190,6 +194,8 @@ function startApp(deps) {
 
     function playFile(f) {
         currentFile = f;
+        state.audioError = '';
+        state.notice = '';
         state.title = f.name;
         state.screen = 'player';
         state.playing = true;
@@ -198,7 +204,8 @@ function startApp(deps) {
         const saved = positions[f.name + ':' + f.size];
         const startPos = (saved && saved.pos > 5 && (!saved.dur || saved.pos < saved.dur - 15)) ? saved.pos : 0;
 
-        carAudio.acquire(function () {
+        carAudio.acquire(function (audioRouteError) {
+            if (audioRouteError) log.warn('Audio route unavailable; trying video playback anyway: ' + audioRouteError);
             sendCtl({
                 op: 'play',
                 source: f.path,
@@ -264,11 +271,15 @@ function startApp(deps) {
     }
 
     function connectCtl() {
+        if (shuttingDown || (ctlSock && !ctlSock.destroyed)) return;
+        if (ctlRetryTimer) { clearTimeout(ctlRetryTimer); ctlRetryTimer = null; }
         ctlSock = net.createConnection(CTL_SOCK);
-        ctlSock.on('connect', function () {
+        const sock = ctlSock;
+        sock.on('connect', function () {
+            log.info('player daemon connected');
             sendCtl({ op: 'scan_usb' });
         });
-        ctlSock.on('data', function (chunk) {
+        sock.on('data', function (chunk) {
             ctlBuf += chunk.toString('utf8');
             let nl;
             while ((nl = ctlBuf.indexOf('\n')) >= 0) {
@@ -286,6 +297,7 @@ function startApp(deps) {
                         });
                         redraw();
                     } else if (ev.ev === 'open') {
+                        state.notice = '';
                         state.vw = ev.w || 1280;
                         state.vh = ev.h || 720;
                         state.dur = ev.dur || 0;
@@ -293,8 +305,10 @@ function startApp(deps) {
                         state.audioTracks = ev.audio_tracks || [];
                         state.audioIdx = ev.audio_idx;
                         const tr = state.audioTracks.find(function (t) { return t.id === ev.audio_idx; });
-                        state.audioShort = tr ? (tr.lang || tr.codec).toUpperCase() : 'Audio';
-                        state.audioLabel = tr ? (tr.codec.toUpperCase() + ' ' + tr.ch + 'ch') : '';
+                        state.audioError = ev.audio_error || '';
+                        state.audioShort = state.audioError ? 'NO AUDIO' : (tr ? (tr.lang || tr.codec).toUpperCase() : 'Audio');
+                        state.audioLabel = state.audioError ? 'Video only: audio output unavailable' : (tr ? (tr.codec.toUpperCase() + ' ' + tr.ch + 'ch') : '');
+                        if (state.audioError) log.warn('player audio unavailable: ' + state.audioError);
                         redraw();
                     } else if (ev.ev === 'tick') {
                         state.pos = ev.pos || 0;
@@ -307,11 +321,35 @@ function startApp(deps) {
                         redraw();
                     } else if (ev.ev === 'end') {
                         stopPlayback();
+                    } else if (ev.ev === 'error') {
+                        const message = ev.error || ev.msg || 'unknown error';
+                        log.warn('player engine error: ' + message);
+                        stopPlayback();
+                        state.notice = 'Redare esuata: ' + message;
+                        redraw();
+                    } else if (ev.ev === 'exit') {
+                        if (ev.code && state.playing) {
+                            log.warn('player engine exited with code ' + ev.code);
+                            stopPlayback();
+                            state.notice = 'Motorul video s-a oprit (cod ' + ev.code + ')';
+                            redraw();
+                        }
                     }
                 } catch (_) {}
             }
         });
-        ctlSock.on('error', function () {});
+        sock.on('error', function (e) {
+            log.warn('player daemon socket: ' + e.message);
+        });
+        sock.on('close', function () {
+            if (ctlSock === sock) ctlSock = null;
+            if (shuttingDown || ctlRetryTimer) return;
+            log.warn('player daemon disconnected; retrying');
+            ctlRetryTimer = setTimeout(function () {
+                ctlRetryTimer = null;
+                connectCtl();
+            }, 2000);
+        });
     }
 
     gpu.on('ready', function (screen, info) {
@@ -455,9 +493,11 @@ function startApp(deps) {
         },
         setBox: function (w, h) { boxW = w; boxH = h; state.hmi = w >= 2400 ? 'ID8' : 'ID7'; },
         shutdown: function () {
+            shuttingDown = true;
             safety.stop();
             if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null; }
             if (osdTimer) { clearTimeout(osdTimer); osdTimer = null; }
+            if (ctlRetryTimer) { clearTimeout(ctlRetryTimer); ctlRetryTimer = null; }
             stopPlayback();
             if (ctlSock) try { ctlSock.destroy(); } catch (_) {}
             if (gpu.close) gpu.close();

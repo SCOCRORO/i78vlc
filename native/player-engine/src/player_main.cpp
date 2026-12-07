@@ -420,10 +420,16 @@ bool PlayerEngine::open(std::string *err) {
     vcfg.nv12 = cfg.nv12;
     if (!video.init(vcfg, vs.par, err)) return false;
 
-    std::string aerr;
-    if (as.par && !audio.start(as.par, cfg.gain_db, cfg.even, cfg.volume, &aerr)) {
-        *err = "audio: " + aerr;
-        return false;
+    std::string audio_error;
+    if (as.par && !audio.start(as.par, cfg.gain_db, cfg.even, cfg.volume, &audio_error)) {
+        /* Audio routing can be unavailable while the HMI / AudioManager is
+         * still starting. Do not make a valid video fail because SmartX is
+         * temporarily unavailable: close the partial audio decoder and keep
+         * playing video-only. The app receives the reason in the open event. */
+        fprintf(stderr, "audio unavailable; continuing video-only: %s\n", audio_error.c_str());
+        audio.close();
+        as.idx = -1;
+        as.par = nullptr;
     }
 
     /* Build tracks JSON arrays */
@@ -450,10 +456,11 @@ bool PlayerEngine::open(std::string *err) {
     stracks += "]";
 
     emitf("{\"ev\":\"open\",\"w\":%d,\"h\":%d,\"dur\":%.2f,\"vcodec\":\"%s\",\"hw\":%s,\"nv12\":%s,"
-          "\"audio_idx\":%d,\"audio_tracks\":%s,\"sub_tracks\":%s,\"audio\":\"%s\"}",
+          "\"audio_idx\":%d,\"audio_tracks\":%s,\"sub_tracks\":%s,\"audio\":\"%s\",\"audio_error\":\"%s\"}",
           vs.par->width, vs.par->height, dur_, avcodec_get_name(vs.par->codec_id),
           video.is_hw() ? "true" : "false", cfg.nv12 ? "true" : "false",
-          as.idx, atracks.c_str(), stracks.c_str(), json_esc(audio.device(), 80).c_str());
+          as.idx, atracks.c_str(), stracks.c_str(), json_esc(audio.device(), 80).c_str(),
+          json_esc(audio_error, 240).c_str());
 
     last_read_ = mono();
     last_tick_ = mono();

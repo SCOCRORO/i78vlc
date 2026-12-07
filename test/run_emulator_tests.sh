@@ -16,7 +16,7 @@ docker run --rm --platform linux/amd64 \
     -v "$ROOT:/w" -w /w \
     -u "$(id -u):$(id -g)" \
     node:8.16.2-stretch \
-    node /w/test/e2e_id8_id7_test.js /w/test/out
+    sh -c 'node /w/test/e2e_id8_id7_test.js /w/test/out && node /w/test/online_host_lifecycle_test.js'
 
 echo "== [2/4] Ensuring mgu-render-test Docker image"
 if ! docker image inspect mgu-render-test >/dev/null 2>&1; then
@@ -29,7 +29,7 @@ if [[ ! -f "$SNAP" ]]; then
     exit 1
 fi
 
-echo "== [3/4] Replaying ID8 (2880x764 layer) & ID7 (1796x632 embed) through real mgu-render (Mesa llvmpipe)"
+echo "== [3/4] Replaying ID8 (2880x764 layer) & ID7 (1796x632 layer) through real mgu-render (Mesa llvmpipe)"
 docker run --rm --platform linux/amd64 \
     -v "$MGU_RENDER_DIR:/mr:ro" \
     -v "$OUT:/out" \

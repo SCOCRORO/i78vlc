@@ -197,4 +197,14 @@ grep -q '"ev":"open".*"audio_idx":-1' "$TDIR/test8_vo.log"
 grep -q '"ev":"end"' "$TDIR/test8_vo.log"
 echo "  PASS  Video-only MP4 (no audio)"
 
-echo "== ALL 8 ENGINE TEST SUITES PASSED =="
+echo "== [TEST 9] Missing SmartX audio route falls back to video-only playback"
+FAKE_ALSA_FAIL=1 MGU_VIDEO=sw MGU_AUDIO="alsa:plug:smartx:CarLifeMedia_CF_48_STEREO" \
+    run_engine "$TDIR/alsa_stub" --input "$TDIR/h264_aac.mp4" --frame-file "$TDIR/mgv9" \
+    </dev/null >"$TDIR/test9.log" 2>&1
+grep -q 'audio unavailable; continuing video-only' "$TDIR/test9.log"
+grep -q '"ev":"open".*"audio_error":"snd_pcm_open' "$TDIR/test9.log"
+grep -q '"audio_idx":-1' "$TDIR/test9.log"
+grep -q '"ev":"end"' "$TDIR/test9.log"
+echo "  PASS  failed SmartX route no longer prevents video decoding"
+
+echo "== ALL 9 ENGINE TEST SUITES PASSED =="

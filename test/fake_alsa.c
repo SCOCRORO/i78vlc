@@ -4,6 +4,7 @@
  *
  *   FAKE_ALSA_LOG   the file to append to (else stderr)
  *   FAKE_ALSA_EAGAIN  1: snd_pcm_writei always returns -EAGAIN, as an input nobody consumes
+ *   FAKE_ALSA_FAIL    1: snd_pcm_open fails with -ENODEV (missing SmartX route)
  *
  * Built as libasound.so.2 in build/y2/bin/fake and reached with LD_LIBRARY_PATH; the player dlopens it. */
 #include <errno.h>
@@ -45,6 +46,11 @@ static void logf_(const char *fmt, ...) {
 int snd_pcm_open(struct snd_pcm **pcm, const char *name, int stream, int mode) {
     static struct snd_pcm one;
     logf_("open %s stream %d mode %d%s", name, stream, mode, (mode & 1) ? " (NONBLOCK)" : "");
+    if (getenv("FAKE_ALSA_FAIL") && *getenv("FAKE_ALSA_FAIL") == '1') {
+        *pcm = NULL;
+        logf_("open failed: ENODEV");
+        return -ENODEV;
+    }
     *pcm = &one;
     return 0;
 }

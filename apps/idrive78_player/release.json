@@ -1,7 +1,7 @@
 {
   "mguHmi": ["ID7", "ID8"],
   "requires": {
-    "idrive78-player-d": "0.1.1",
+    "idrive78-player-d": "0.1.2",
     "mgu-render": "0.6.11",
     "mgu-inputgate": "1.0.0",
     "mgu-deploy": "0.7.11"

@@ -1,6 +1,6 @@
 {
   "name": "idrive78_player",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Universal USB & network video player for BMW iDrive 8 and iDrive 7",
   "private": false,
   "main": "javascript/runner.js",
