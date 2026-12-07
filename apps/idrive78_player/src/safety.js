@@ -1,7 +1,8 @@
 'use strict';
 /**
- * safety.js - Driving safety & Podcast (Audio-Only) transition guard.
+ * safety.js - Driving safety, Video-in-Motion (VIM) & Podcast (Audio-Only) guard.
  * Watches Vehicle2.statusCarSpeed2 (parked <= 3 km/h, stale > 5000 ms = moving).
+ * When vim=true, video remains active in motion; when vim=false, transitions to Audio-Only.
  * Node 8 compatible.
  */
 const MAX_PARKED_KMH = 3.0;
@@ -19,6 +20,7 @@ function createSafetyGuard(opts) {
     let speedAt = nowFn();
     let visible = true;
     let focused = true;
+    let vim = opts.vim !== undefined ? !!opts.vim : true;
     let videoAllowed = true;
     let timer = null;
 
@@ -29,17 +31,23 @@ function createSafetyGuard(opts) {
     }
 
     function evaluate() {
-        const allow = visible && focused && isParked();
+        const allow = visible && focused && (vim || isParked());
         if (allow !== videoAllowed) {
             videoAllowed = allow;
             onPolicyChange(videoAllowed, {
                 parked: isParked(),
+                vim: vim,
                 speedKmh: speedKmh,
                 visible: visible,
                 focused: focused,
             });
         }
         return videoAllowed;
+    }
+
+    function setVim(on) {
+        vim = !!on;
+        evaluate();
     }
 
     function updateSpeed(kmh) {
@@ -76,6 +84,8 @@ function createSafetyGuard(opts) {
     return {
         MAX_PARKED_KMH: MAX_PARKED_KMH,
         STALE_MS: STALE_MS,
+        setVim: setVim,
+        getVim: function () { return vim; },
         updateSpeed: updateSpeed,
         setVisible: setVisible,
         setFocused: setFocused,

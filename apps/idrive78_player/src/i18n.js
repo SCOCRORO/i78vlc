@@ -1,6 +1,6 @@
 'use strict';
 // Local display translation only. Never use this on signal names, IDs or stored settings.
-const locale = require('./locale.json');
+const locale = { language: 'en', strings: {} };
 const dict = locale.strings || {};
 const language = locale.language || 'en';
 const localizedValues = new Set(Object.values(dict));

@@ -1,14 +1,14 @@
 'use strict';
 /**
- * main.js - OAP OnlineApp entrypoint for iDrive 7 & 8 Video Player.
- * Connects RenderClient (mgu-render/1), idrive78-player-d (ctl.sock), car_audio, safety, and UI.
- * Node 8.16.2 compatible.
+ * main.js - OAP OnlineApp entrypoint for iDrive 8 (MGU21) & iDrive 7 (MGU18) Video Player.
+ * Node 8.16.2 compatible. Supports real OAP runtime (online-host.js + someipBuilders)
+ * and headless/emulator testing via startApp(deps).
  */
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { RenderClient } = require('../lib/mgu_render_client.js');
-const kit = require('../lib/record.js');
+const { RenderClient } = require('./mgu_render_client.js');
+const kit = require('./record.js');
 const { createCarAudio } = require('./car_audio.js');
 const { createSafetyGuard } = require('./safety.js');
 const ui = require('./ui.js');
@@ -19,14 +19,45 @@ const FRAME_FILE = process.env.IDRIVE78_FRAME_FILE || '/dev/shm/mgu-video-idrive
 const KEEPALIVE_MS = 800;
 const OSD_HIDE_MS = 4000;
 
+function defaultDataDir() {
+    if (typeof process.getuid === 'function') {
+        const p = '/var/opt/public/oap/oap_' + process.getuid() + '/data';
+        try { if (fs.statSync(p).isDirectory()) return p; } catch (_) {}
+    }
+    return '/tmp';
+}
+
 function startApp(deps) {
     deps = deps || {};
     const log = deps.log || console;
-    const dataDir = deps.dataDir || process.cwd();
+    const dataDir = deps.dataDir || defaultDataDir();
     const posFile = path.join(dataDir, 'positions.json');
+    const cfgFile = path.join(dataDir, 'settings.json');
 
     let positions = {};
     try { positions = JSON.parse(fs.readFileSync(posFile, 'utf8')); } catch (_) {}
+
+    let savedCfg = { vim: true, even: true, gainDb: 9, aspect: 'fit' };
+    try {
+        const j = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+        if (j && typeof j === 'object') {
+            if (typeof j.vim === 'boolean') savedCfg.vim = j.vim;
+            if (typeof j.even === 'boolean') savedCfg.even = j.even;
+            if (typeof j.gainDb === 'number') savedCfg.gainDb = j.gainDb;
+            if (typeof j.aspect === 'string') savedCfg.aspect = j.aspect;
+        }
+    } catch (_) {}
+
+    function saveSettings() {
+        try {
+            fs.writeFileSync(cfgFile, JSON.stringify({
+                vim: state.vim,
+                even: state.even,
+                gainDb: state.gainDb,
+                aspect: state.aspect,
+            }));
+        } catch (_) {}
+    }
 
     function savePosition(file, pos, dur) {
         if (!file || !(pos > 5)) return;
@@ -49,6 +80,7 @@ function startApp(deps) {
         focusIdx: 0,
         playing: false,
         paused: false,
+        vim: savedCfg.vim,
         videoAllowed: true,
         osdVisible: true,
         title: '',
@@ -58,9 +90,9 @@ function startApp(deps) {
         nv12: false,
         pos: 0,
         dur: 0,
-        aspect: 'fit',
-        gainDb: 9,
-        even: true,
+        aspect: savedCfg.aspect,
+        gainDb: savedCfg.gainDb,
+        even: savedCfg.even,
         audioTracks: [],
         audioIdx: -1,
         audioLabel: '',
@@ -139,6 +171,7 @@ function startApp(deps) {
     }
 
     const safety = createSafetyGuard({
+        vim: state.vim,
         onPolicyChange: function (allowed) {
             state.videoAllowed = allowed;
             if (state.playing) {
@@ -159,7 +192,7 @@ function startApp(deps) {
         state.screen = 'player';
         state.playing = true;
         state.paused = false;
-        state.focusIdx = 3; /* Play/Pause (after scrub, Lista, -10s) */
+        state.focusIdx = 3; /* Play/Pause */
         const saved = positions[f.name + ':' + f.size];
         const startPos = (saved && saved.pos > 5 && (!saved.dur || saved.pos < saved.dur - 15)) ? saved.pos : 0;
 
@@ -204,13 +237,20 @@ function startApp(deps) {
         } else if (act.type === 'next_aspect') {
             const modes = ['fit', 'fill', '16_9', '4_3'];
             state.aspect = modes[(modes.indexOf(state.aspect) + 1) % modes.length];
+            saveSettings();
             pokeOsd();
         } else if (act.type === 'toggle_dsp') {
             state.even = !state.even;
             state.gainDb = state.even ? 9 : 0;
             sendCtl({ op: 'even', on: state.even });
             sendCtl({ op: 'gain', db: state.gainDb });
-            pokeOsd();
+            saveSettings();
+            if (state.screen === 'player') pokeOsd(); else redraw();
+        } else if (act.type === 'toggle_vim') {
+            state.vim = !state.vim;
+            safety.setVim(state.vim);
+            saveSettings();
+            if (state.screen === 'player') pokeOsd(); else redraw();
         } else if (act.type === 'next_audio') {
             if (state.audioTracks.length > 1) {
                 const cur = state.audioTracks.findIndex(function (t) { return t.id === state.audioIdx; });
@@ -384,8 +424,8 @@ function startApp(deps) {
         setBox: function (w, h) { boxW = w; boxH = h; state.hmi = w >= 2400 ? 'ID8' : 'ID7'; },
         shutdown: function () {
             safety.stop();
-            if (keepaliveTimer) clearInterval(keepaliveTimer);
-            if (osdTimer) clearTimeout(osdTimer);
+            if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null; }
+            if (osdTimer) { clearTimeout(osdTimer); osdTimer = null; }
             stopPlayback();
             if (ctlSock) try { ctlSock.destroy(); } catch (_) {}
             if (gpu.close) gpu.close();
@@ -393,28 +433,52 @@ function startApp(deps) {
     };
 }
 
+function bootOap() {
+    const someipBuilders = require('oap-sdk/src/someip/someipBuilders');
+    const logging = require('oap-sdk/src/logging/logging');
+    const { createHost } = require('./online-host.js');
+    const logger = logging.getSDKLogger();
+    const log = {
+        info: function (s) { logger.info(String(s)); },
+        warn: function (s) { logger.warn(String(s)); },
+    };
+
+    let inst = null;
+    createHost({
+        states: ['home'],
+        log: function (s) { log.info(s); },
+        onReady: function () {
+            inst = startApp({ log: log });
+            someipBuilders.buildAndInitTypedProxy('de.bmw.infotainment.vehicle.Vehicle2', '1', 10000)
+                .then(function (vp) {
+                    return vp.statusCarSpeed2.subscribe(function (v) {
+                        const kmh = (v && typeof v === 'object') ? (v.speed !== undefined ? v.speed : v.value) : v;
+                        if (inst) inst.safety.updateSpeed(kmh);
+                    });
+                })
+                .catch(function (e) { log.warn('Vehicle2 unavailable: ' + e); });
+
+            Promise.all([
+                someipBuilders.buildAndInitTypedProxy('org.genivi.am.commandinterface.CommandControl', '1', 10000),
+                someipBuilders.buildAndInitTypedProxy('org.genivi.am.routinginterface.RoutingControlObserver', '1', 10000),
+            ]).then(function (pair) {
+                if (inst) inst.carAudio.setProxies(pair[0], pair[1]);
+            }).catch(function (e) { log.warn('AudioManager unavailable: ' + e); });
+        },
+        onHidden: function () {
+            if (inst) inst.safety.setVisible(false);
+        },
+        onShutdown: function () {
+            if (inst) inst.shutdown();
+        },
+    });
+}
+
 if (require.main === module && !process.env.IDRIVE78_NO_AUTOSTART) {
-    let app = null;
-    try {
-        const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
-        const oa = new OnlineApp('idrive78_player');
-        app = oa;
-        oa.on('ready', function () {
-            const inst = startApp({
-                commandControl: oa.someip && oa.someip('org.genivi.am.commandinterface.CommandControl', '1'),
-                routingObserver: oa.someip && oa.someip('org.genivi.am.routinginterface.RoutingControlObserver', '1'),
-                dataDir: oa.dataDir || '/tmp',
-                log: oa.log || console,
-            });
-            oa.on('vehicleSpeed', function (kmh) { inst.safety.updateSpeed(kmh); });
-            oa.on('visible', function (v) { inst.safety.setVisible(v); });
-            oa.on('focus', function (f) { inst.safety.setFocused(f); });
-            oa.on('stop', function () { inst.shutdown(); });
-        });
-    } catch (_) {
-        /* Standalone Node 8 test mode */
-        startApp();
-    }
+    let hasSdk = false;
+    try { require('oap-sdk/src/core/OnlineApp.js'); hasSdk = true; } catch (_) {}
+    if (hasSdk) bootOap();
+    else startApp();
 }
 
 module.exports = { startApp: startApp };

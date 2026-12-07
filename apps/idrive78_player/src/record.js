@@ -11,9 +11,9 @@
  *
  * Recording a whole frame costs well under a millisecond; nothing here touches pixels.
  */
-const { Canvas, rgba } = require('./canvas');
-const fonts = require('./fonts');
-const { t } = require('./i18n');
+const { Canvas, rgba } = require('./canvas.js');
+const fonts = require('./fonts.js');
+const { t } = require('./i18n.js');
 
 const OP = {
     CLEAR: 1, RECT: 2, GRAD: 3, RRECT: 4, RSTROKE: 5, CARD: 6, RAMPRECT: 7, ARC: 8, LINE: 9,

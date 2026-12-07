@@ -150,4 +150,51 @@ assert 'NONBLOCK' in log and 'close' in log, log
 print(f"  stdin-EOF clean stop in {dt*1000:.0f} ms")
 PY
 
-echo "== ALL 7 ENGINE TEST SUITES PASSED =="
+echo "== [TEST 8] Multi-format matrix: VP8/WebM, MPEG-2/TS, WMV/ASF, HEVC/MKV, Video-only MP4"
+# VP8 + Vorbis in WebM
+if ffmpeg -y -loglevel error -f lavfi -i testsrc=size=480x270:rate=25:duration=2 \
+    -f lavfi -i sine=frequency=520:sample_rate=48000:duration=2 \
+    -c:v libvpx -c:a libvorbis "$TDIR/vp8.webm" 2>/dev/null; then
+    MGU_VIDEO=auto MGU_AUDIO=null run_engine "" --input "$TDIR/vp8.webm" --frame-file "$TDIR/mgv_vp8" </dev/null >"$TDIR/test8_vp8.log" 2>&1
+    grep -q '"ev":"open".*"vcodec":"vp8"' "$TDIR/test8_vp8.log"
+    grep -q '"ev":"end"' "$TDIR/test8_vp8.log"
+    echo "  PASS  VP8 + Vorbis (.webm)"
+fi
+
+# MPEG-2 + MP2 in MPEG-TS
+ffmpeg -y -loglevel error -f lavfi -i testsrc=size=480x270:rate=25:duration=2 \
+    -f lavfi -i sine=frequency=580:sample_rate=48000:duration=2 \
+    -c:v mpeg2video -c:a mp2 "$TDIR/mpeg2.ts"
+MGU_VIDEO=auto MGU_AUDIO=null run_engine "" --input "$TDIR/mpeg2.ts" --frame-file "$TDIR/mgv_ts" </dev/null >"$TDIR/test8_ts.log" 2>&1
+grep -q '"ev":"open".*"vcodec":"mpeg2video"' "$TDIR/test8_ts.log"
+grep -q '"ev":"end"' "$TDIR/test8_ts.log"
+echo "  PASS  MPEG-2 + MP2 (.ts)"
+
+# WMV2 + WMAv2 in ASF/WMV
+ffmpeg -y -loglevel error -f lavfi -i testsrc=size=480x270:rate=25:duration=2 \
+    -f lavfi -i sine=frequency=620:sample_rate=44100:duration=2 \
+    -c:v wmv2 -c:a wmav2 "$TDIR/clip.wmv"
+MGU_VIDEO=auto MGU_AUDIO=null run_engine "" --input "$TDIR/clip.wmv" --frame-file "$TDIR/mgv_wmv" </dev/null >"$TDIR/test8_wmv.log" 2>&1
+grep -q '"ev":"open".*"vcodec":"wmv2"' "$TDIR/test8_wmv.log"
+grep -q '"ev":"end"' "$TDIR/test8_wmv.log"
+echo "  PASS  WMV2 + WMAv2 (.wmv)"
+
+# HEVC (H.265) in MKV (if libx265 present in container)
+if ffmpeg -y -loglevel error -f lavfi -i testsrc=size=480x270:rate=25:duration=2 \
+    -f lavfi -i sine=frequency=700:sample_rate=48000:duration=2 \
+    -c:v libx265 -preset ultrafast -c:a aac "$TDIR/hevc.mkv" 2>/dev/null; then
+    MGU_VIDEO=auto MGU_AUDIO=null run_engine "" --input "$TDIR/hevc.mkv" --frame-file "$TDIR/mgv_hevc" </dev/null >"$TDIR/test8_hevc.log" 2>&1
+    grep -q '"ev":"open".*"vcodec":"hevc"' "$TDIR/test8_hevc.log"
+    grep -q '"ev":"end"' "$TDIR/test8_hevc.log"
+    echo "  PASS  HEVC/H.265 + AAC (.mkv)"
+fi
+
+# Video-only MP4 (no audio track)
+ffmpeg -y -loglevel error -f lavfi -i testsrc=size=480x270:rate=25:duration=2 \
+    -c:v libx264 -pix_fmt yuv420p -an "$TDIR/video_only.mp4"
+MGU_VIDEO=auto MGU_AUDIO=null run_engine "" --input "$TDIR/video_only.mp4" --frame-file "$TDIR/mgv_vo" </dev/null >"$TDIR/test8_vo.log" 2>&1
+grep -q '"ev":"open".*"audio_idx":-1' "$TDIR/test8_vo.log"
+grep -q '"ev":"end"' "$TDIR/test8_vo.log"
+echo "  PASS  Video-only MP4 (no audio)"
+
+echo "== ALL 8 ENGINE TEST SUITES PASSED =="

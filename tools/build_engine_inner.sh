@@ -9,7 +9,7 @@ FF_BLD="$BUILD/ffmpeg-bld"
 FF_OUT="$BUILD/ffmpeg"
 OUT="$BUILD/out"
 FF_REV="b1a4534186ca51b0457579fc05a5739eb2cc45cd"
-FF_FLAGS_ID="i78-vlc-p1-v1"
+FF_FLAGS_ID="i78-vlc-p2-formats-v1"
 
 mkdir -p "$BUILD" "$OUT"
 
@@ -43,9 +43,9 @@ if [[ ! -f "$FF_OUT/lib/libavformat.a" ]] || [[ "$(cat "$FF_OUT/.flags" 2>/dev/n
             --disable-everything --disable-doc --disable-debug --disable-autodetect --disable-iconv \
             --disable-x86asm --disable-programs --enable-pthreads --enable-network --enable-openssl --enable-zlib \
             --enable-protocol=file,http,https,tls,tcp,crypto,httpproxy \
-            --enable-demuxer=mov,matroska,avi,mpegts,mpegps,flv,hls,ogg \
-            --enable-decoder=h264,hevc,vp9,mpeg4,mpeg2video,vc1,aac,ac3,eac3,dca,mp3,flac,opus,vorbis,pcm_s16le,pcm_s24le \
-            --enable-parser=h264,hevc,vp9,mpeg4video,mpegvideo,aac,ac3,dca,mpegaudio,flac,opus,vorbis \
+            --enable-demuxer=mov,matroska,avi,mpegts,mpegps,flv,hls,ogg,asf,rm,dv,mxf,ivf,nut,wav,mp3,flac,aac \
+            --enable-decoder=h264,hevc,vp9,vp8,mpeg4,msmpeg4v1,msmpeg4v2,msmpeg4v3,wmv1,wmv2,wmv3,vc1,mpeg2video,mpeg1video,theora,flv,h263,h263i,h263p,mjpeg,prores,dnxhd,aac,aac_latm,ac3,eac3,dca,mp3,mp2,flac,opus,vorbis,alac,wmav1,wmav2,wmapro,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,adpcm_ms,adpcm_ima_wav \
+            --enable-parser=h264,hevc,vp9,vp8,vc1,mpeg4video,mpegvideo,mjpeg,aac,aac_latm,ac3,dca,mpegaudio,flac,opus,vorbis \
             --enable-bsf=h264_mp4toannexb \
             --enable-swscale --enable-swresample \
             --enable-static --disable-shared --enable-pic >"$BUILD/ffmpeg-conf.log" 2>&1

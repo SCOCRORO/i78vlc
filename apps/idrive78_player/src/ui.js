@@ -4,7 +4,7 @@
  * FrontCCU-safe navigation: all controls reachable with TURN_CW / TURN_CCW / PRESS / BACK / EAST / SOUTH.
  * Node 8 compatible.
  */
-const { Recorder } = require('../lib/record.js');
+const { Recorder } = require('./record.js');
 
 const THEME = {
     bg: '#0B0F14',
@@ -156,18 +156,19 @@ function renderFrame(state, boxW, boxH) {
                 { id: 'playpause', label: state.paused ? 'Play' : 'Pauza', act: { type: 'toggle_pause' }, primary: true },
                 { id: 'ff', label: '+10s', act: { type: 'seek_rel', delta: 10 } },
                 { id: 'audio', label: state.audioShort || 'Audio', act: { type: 'next_audio' } },
-                { id: 'aspect', label: 'Aspect: ' + (state.aspect || 'fit').toUpperCase(), act: { type: 'next_aspect' } },
+                { id: 'aspect', label: (state.aspect || 'fit').toUpperCase(), act: { type: 'next_aspect' } },
                 { id: 'dsp', label: state.even ? ('DSP +' + (state.gainDb || 0) + 'dB') : 'DSP Off', act: { type: 'toggle_dsp' } },
+                { id: 'vim', label: state.vim !== false ? 'VIM: ON' : 'VIM: OFF', act: { type: 'toggle_vim' } },
             ];
-            const bw = Math.floor((sw - px(16) * (btns.length - 1)) / btns.length);
+            const bw = Math.floor((sw - px(14) * (btns.length - 1)) / btns.length);
             const bh = px(68);
             const by = osdY + px(86);
             for (let i = 0; i < btns.length; i++) {
-                const bx = sx + i * (bw + px(16));
+                const bx = sx + i * (bw + px(14));
                 const b = btns[i];
                 rec.roundRect(bx, by, bw, bh, px(12), b.primary ? THEME.accent : THEME.card);
                 rec.strokeRoundRect(bx, by, bw, bh, px(12), 1, THEME.border);
-                drawTextTop(b.label, bx + px(22), by + px(19), px(26), THEME.text, 'bold');
+                drawTextTop(b.label, bx + px(18), by + px(20), px(24), THEME.text, 'bold');
                 pushItem(b.id, bx, by, bw, bh, b.act, px(12));
             }
         }
@@ -255,6 +256,12 @@ function renderFrame(state, boxW, boxH) {
         rec.strokeRoundRect(nextX, fy, fbw, fbh, px(12), 1, THEME.border);
         drawTextTop('Pagina >', nextX + px(40), fy + px(18), px(26), THEME.text, 'bold');
         pushItem('next_page', nextX, fy, fbw, fbh, { type: 'page', delta: 1 }, px(12));
+
+        const vimX = boxW - pad - px(320) - px(16) - px(220);
+        rec.roundRect(vimX, fy, px(220), fbh, px(12), state.vim !== false ? THEME.accentSoft : THEME.panel);
+        rec.strokeRoundRect(vimX, fy, px(220), fbh, px(12), 1, state.vim !== false ? THEME.accent : THEME.border);
+        drawTextTop(state.vim !== false ? 'VIM: ON' : 'VIM: OFF', vimX + px(44), fy + px(18), px(26), THEME.text, 'bold');
+        pushItem('browser_vim', vimX, fy, px(220), fbh, { type: 'toggle_vim' }, px(12));
 
         const dspX = boxW - pad - px(320);
         rec.roundRect(dspX, fy, px(320), fbh, px(12), THEME.panel);

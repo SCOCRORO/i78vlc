@@ -7,7 +7,9 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const DIR = path.join(__dirname, 'fonts');
+const DIR = fs.existsSync(path.join(__dirname, '..', 'fonts'))
+    ? path.join(__dirname, '..', 'fonts')
+    : path.join(__dirname, '..', 'package', 'fonts');
 const families = Object.create(null);
 
 function family(name) {

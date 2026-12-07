@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "1.0.0",
+  "application": {
+    "uuid": "7f91c2a0-4e8b-4c3e-9a11-780102030405",
+    "type": "OnlineApp",
+    "name": "idrive78_player",
+    "vendor": "SCOC",
+    "version": "0.1.0",
+    "defaultLanguage": "en_GB",
+    "uiDescriptions": [
+      {
+        "applicationFilePath": "./uiDescriptions/ID7/application.xml",
+        "uiDescriptionFilePath": "./uiDescriptions/ID7/uiDescription.json",
+        "hmi": ["ID7"]
+      },
+      {
+        "applicationFilePath": "./uiDescriptions/ID8/application.xml",
+        "uiDescriptionFilePath": "./uiDescriptions/ID8/uiDescription.json",
+        "hmi": ["ID8"]
+      }
+    ],
+    "stringBundleUuid": "7f91c2a1-4e8b-4c3e-9a11-780102030405",
+    "resourceBundleUuid": "7f91c2a2-4e8b-4c3e-9a11-780102030405",
+    "variantGroups": [
+      {
+        "stringsPath": "./variantGroups/Common/texts",
+        "hmi": ["ID7", "ID8"],
+        "brands": ["BMW"],
+        "resourcesPath": "./resources"
+      }
+    ],
+    "entryPoints": [
+      {
+        "uuid": "7f91c2a3-4e8b-4c3e-9a11-780102030405",
+        "textId": "SID_0",
+        "insertionStateId": 20974,
+        "insertionFocusId": 2,
+        "appearance": "DEFAULT",
+        "insertionMode": "INSERT_BELOW",
+        "insertionOrder": 0,
+        "insertionPriority": 0,
+        "insertionGroup": 0,
+        "isGroupHeader": false,
+        "availability": "ENABLED",
+        "bookmarkable": true,
+        "icon": "idrive78_player_icon.png"
+      }
+    ],
+    "appletId": 20421
+  }
+}

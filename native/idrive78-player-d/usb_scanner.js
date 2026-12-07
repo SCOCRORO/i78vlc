@@ -6,7 +6,11 @@
 const fs = require('fs');
 const path = require('path');
 
-const VIDEO_EXT = ['.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi', '.ts', '.m2ts', '.mts', '.mpg', '.mpeg', '.flv', '.3gp', '.ogv'];
+const VIDEO_EXT = [
+    '.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi', '.ts', '.m2ts', '.mts',
+    '.mpg', '.mpeg', '.vob', '.flv', '.3gp', '.ogv', '.ogm', '.wmv', '.asf',
+    '.divx', '.rm', '.rmvb', '.dv', '.mxf',
+];
 const SUB_EXT = ['.srt', '.ass', '.ssa', '.vtt'];
 const USB_FS = { vfat: 1, msdos: 1, texfat: 1, exfat: 1, tntfs: 1, ntfs: 1, fuseblk: 1, ext4: 1 };
 const SKIP_DIRS = { 'System Volume Information': 1, '$RECYCLE.BIN': 1, '.Trashes': 1, 'mgu-repo': 1, 'LOST.DIR': 1 };

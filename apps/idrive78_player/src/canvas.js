@@ -8,8 +8,8 @@
  * degrees clockwise from 12 o'clock (gauge convention).
  */
 const zlib = require('zlib');
-const fonts = require('./fonts');
-const { t } = require('./i18n');
+const fonts = require('./fonts.js');
+const { t } = require('./i18n.js');
 
 /* ---------- colours ---------- */
 const cache = Object.create(null);

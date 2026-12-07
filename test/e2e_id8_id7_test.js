@@ -12,8 +12,8 @@ const ROOT = path.resolve(__dirname, '..');
 const usb = require(path.join(ROOT, 'native/idrive78-player-d/usb_scanner.js'));
 const { createCarAudio } = require(path.join(ROOT, 'apps/idrive78_player/src/car_audio.js'));
 const { createSafetyGuard } = require(path.join(ROOT, 'apps/idrive78_player/src/safety.js'));
-const { RenderClient } = require(path.join(ROOT, 'apps/idrive78_player/lib/mgu_render_client.js'));
-const kit = require(path.join(ROOT, 'apps/idrive78_player/lib/record.js'));
+const { RenderClient } = require(path.join(ROOT, 'apps/idrive78_player/src/mgu_render_client.js'));
+const kit = require(path.join(ROOT, 'apps/idrive78_player/src/record.js'));
 const { startApp } = require(path.join(ROOT, 'apps/idrive78_player/src/main.js'));
 
 function mkdirp(dir) {
@@ -34,6 +34,8 @@ mkdirp(OUT_DIR);
     mkdirp(path.join(stick, '$RECYCLE.BIN'));
     fs.writeFileSync(path.join(stick, 'Movies', 'Episode_10.mkv'), 'mkv10');
     fs.writeFileSync(path.join(stick, 'Movies', 'Episode_2.mkv'), 'mkv2');
+    fs.writeFileSync(path.join(stick, 'Movies', 'Clip.wmv'), 'wmv');
+    fs.writeFileSync(path.join(stick, 'Movies', 'Live.ts'), 'ts');
     fs.writeFileSync(path.join(stick, 'Movies', 'Episode_2.ro.srt'), '1\n00:00:01,000 --> 00:00:02,000\nSalut');
     fs.writeFileSync(path.join(stick, 'Movies', 'Episode_2.srt'), '1\n00:00:01,000 --> 00:00:02,000\nHi');
     fs.writeFileSync(path.join(stick, '$RECYCLE.BIN', 'ignored.mp4'), 'trash');
@@ -44,53 +46,55 @@ mkdirp(OUT_DIR);
     const res = usb.scanRoots({ procMounts: mountsFile, prefixes: [path.join(tmpUsb, 'media')], fallbackRoots: [] });
     assert.strictEqual(res.mounts.length, 1);
     assert.strictEqual(res.mounts[0].fstype, 'exfat');
-    assert.strictEqual(res.items.length, 2);
-    assert.strictEqual(res.items[0].name, 'Episode_2.mkv');
-    assert.strictEqual(res.items[1].name, 'Episode_10.mkv');
-    assert.strictEqual(res.items[0].subs.length, 2);
-    console.log('PASS  usb_scanner (exFAT /proc/mounts, natural sort, .srt matching, skip $RECYCLE.BIN)');
+    assert.strictEqual(res.items.length, 4);
+    assert.strictEqual(res.items[1].name, 'Episode_2.mkv');
+    assert.strictEqual(res.items[2].name, 'Episode_10.mkv');
+    assert.strictEqual(res.items[1].subs.length, 2);
+    console.log('PASS  usb_scanner (exFAT /proc/mounts, mkv/wmv/ts, natural sort, .srt matching)');
 })();
 
-/* 2. Safety Guard tests */
+/* 2. Safety Guard + Video-in-Motion (VIM) tests */
 (function testSafetyGuard() {
     let fakeNow = 10000;
     let lastAllowed = true;
     let exited = 0;
     const g = createSafetyGuard({
+        vim: true,
         now: function () { return fakeNow; },
         onPolicyChange: function (allowed) { lastAllowed = allowed; },
         onExit: function () { exited++; },
     });
-    g.updateSpeed(0);
-    assert.strictEqual(g.isVideoAllowed(), true);
-    g.updateSpeed(3.0);
-    assert.strictEqual(g.isVideoAllowed(), true);
-    g.updateSpeed(15.0);
-    assert.strictEqual(g.isVideoAllowed(), false);
+    g.updateSpeed(80.0);
+    assert.strictEqual(g.isVideoAllowed(), true); /* VIM ON keeps video at 80 km/h */
+    g.setVim(false);
+    assert.strictEqual(g.isVideoAllowed(), false); /* VIM OFF switches to Podcast mode at 80 km/h */
     assert.strictEqual(lastAllowed, false);
-    g.updateSpeed(0);
+    g.updateSpeed(3.0);
     assert.strictEqual(g.isVideoAllowed(), true);
     fakeNow += 6000; /* stale > 5000 ms */
     g.evaluate();
     assert.strictEqual(g.isVideoAllowed(), false);
+    g.setVim(true);
+    assert.strictEqual(g.isVideoAllowed(), true);
     g.setVisible(false);
+    assert.strictEqual(g.isVideoAllowed(), false);
     assert.strictEqual(exited, 1);
     g.stop();
-    console.log('PASS  safety (parked <=3 km/h, Podcast transition >3 km/h, stale >5s, hidden exit)');
+    console.log('PASS  safety (VIM ON at 80 km/h, VIM OFF Podcast >3 km/h, stale >5s, hidden exit)');
 })();
 
-/* 3. CarAudio SOME/IP routing tests */
+/* 3. CarAudio SOME/IP Promise-based proxy routing tests */
 (function testCarAudio() {
     const calls = [];
     const ca = createCarAudio({
         dataDir: OUT_DIR,
         commandControl: {
-            getListMainConnections: function (arg, cb) { calls.push('list'); cb(null, { listConnections: [] }); },
-            connect: function (arg, cb) { calls.push('connect:' + arg.sourceID + '>' + arg.sinkID); cb(null, { mainConnectionID: 42, amError: 'E_OK' }); },
-            disconnect: function (arg, cb) { calls.push('disconnect:' + arg.mainConnectionID); cb(null, { amError: 'E_OK' }); },
+            getListMainConnections: function () { calls.push('list'); return Promise.resolve({ listConnections: [] }); },
+            connect: function (arg) { calls.push('connect:' + arg.sourceID + '>' + arg.sinkID); return Promise.resolve({ mainConnectionID: 42, amError: 'E_OK' }); },
+            disconnect: function (arg) { calls.push('disconnect:' + arg.mainConnectionID); return Promise.resolve({ amError: 'E_OK' }); },
         },
         routingObserver: {
-            hookSourceAvailablityStatusChange: function (arg, cb) { calls.push('avail:' + arg.availability.availability); cb(null); },
+            hookSourceAvailablityStatusChange: function (arg) { calls.push('avail:' + arg.availability.availability); return Promise.resolve(); },
         },
     });
     ca.acquire(function (err, id) {
@@ -100,9 +104,28 @@ mkdirp(OUT_DIR);
         ca.release(function () {
             assert.strictEqual(ca.isConnected(), false);
             assert.deepStrictEqual(calls, ['list', 'avail:A_AVAILABLE', 'connect:287>1024', 'disconnect:42', 'avail:A_UNAVAILABLE']);
-            console.log('PASS  car_audio (AudioManager 287->1024 acquire & release)');
+            console.log('PASS  car_audio (Promise-based SOME/IP AudioManager 287->1024 acquire & release)');
         });
     });
+})();
+
+/* 3b. OAP Linker module/require compatibility check */
+(function testOapManifestModules() {
+    const mguApp = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps/idrive78_player/mgu-app.json'), 'utf8'));
+    const basenames = mguApp.modules.map(function (m) { return './' + path.basename(m); });
+    const builtins = Object.keys(process.binding('natives'));
+    const sdk = mguApp.sdk || [];
+    mguApp.modules.forEach(function (rel) {
+        const src = fs.readFileSync(path.join(ROOT, 'apps/idrive78_player', rel), 'utf8');
+        const re = /require\('([^']+)'\)/g;
+        let m;
+        while ((m = re.exec(src)) !== null) {
+            const req = m[1];
+            const ok = basenames.indexOf(req) >= 0 || builtins.indexOf(req) >= 0 || sdk.indexOf(req) >= 0;
+            assert.ok(ok, rel + ' requires "' + req + '" which is not in modules/builtins/sdk');
+        }
+    });
+    console.log('PASS  oap_link module & require() check (' + mguApp.modules.length + ' modules verified)');
 })();
 
 /* 4. Generate real mgu-render/1 replay sessions for ID8 (2880x764) & ID7 (1796x632) */
