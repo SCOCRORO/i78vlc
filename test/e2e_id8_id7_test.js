@@ -166,6 +166,46 @@ mkdirp(OUT_DIR);
     console.log("PASS  bundle entry gate (main.js boots under the linker's prelude require)");
 })();
 
+/* 3d. ID7 exposes both renderer modes, but this app's RHMI page is not the
+ * LT_State_A4A_WelcomeApp template required for embed. Always use its layer. */
+(function testId7UsesLayerForStandardRhmiPage() {
+    const EventEmitter = require('events');
+    function FakeGpu() {
+        EventEmitter.call(this);
+        this.ready = true;
+        this.opts = { file: true };
+        this.calls = [];
+    }
+    FakeGpu.prototype = Object.create(EventEmitter.prototype);
+    FakeGpu.prototype.constructor = FakeGpu;
+    FakeGpu.prototype.mode = function (mode) { this.calls.push(['mode', mode]); };
+    FakeGpu.prototype.place = function (box) { this.calls.push(['place', box]); };
+    FakeGpu.prototype.claim = function (areas) { this.calls.push(['claim', areas]); };
+    FakeGpu.prototype.grab = function (on) { this.calls.push(['grab', on]); };
+    FakeGpu.prototype.show = function (on) { this.calls.push(['show', on]); };
+    FakeGpu.prototype.frame = function () { this.calls.push(['frame']); return true; };
+
+    const gpu = new FakeGpu();
+    startApp({ gpu: gpu, dataDir: OUT_DIR, skipConnect: true });
+    gpu.emit('ready', { w: 1920, h: 720 }, {
+        modes: ['layer', 'embed'],
+        appArea: { x: 108, y: 82, w: 1790, h: 638 },
+        embedBox: { x: 104, y: 88, w: 1796, h: 632 },
+        videoNv12: true,
+    });
+    assert.ok(gpu.calls.some(function (c) { return c[0] === 'mode' && c[1] === 'layer'; }),
+        'ID7 must choose layer, not the offered embed mode');
+    assert.ok(!gpu.calls.some(function (c) { return c[0] === 'mode' && c[1] === 'embed'; }),
+        'the standard RHMI page cannot host an embed surface');
+    const place = gpu.calls.filter(function (c) { return c[0] === 'place'; })[0];
+    assert.deepStrictEqual(place[1], {
+        x: 108, y: 82, w: 1790, h: 638, scale: 1, ox: 0, oy: 0,
+    });
+    assert.ok(gpu.calls.some(function (c) { return c[0] === 'frame'; }),
+        'the first UI frame should be sent after renderer readiness');
+    console.log('PASS  ID7 renderer mode (standard RHMI page selects layer and appArea)');
+})();
+
 /* 4. Generate real mgu-render/1 replay sessions for ID8 (2880x764) & ID7 (1796x632) */
 function renderReplay(file, w, h, setupFn) {
     return new Promise(function (resolve) {

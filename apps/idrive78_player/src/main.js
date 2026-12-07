@@ -316,18 +316,25 @@ function startApp(deps) {
 
     gpu.on('ready', function (screen, info) {
         if (info) {
-            const useEmbed = info.modes && info.modes.indexOf('embed') >= 0;
-            gpu.mode(useEmbed ? 'embed' : 'layer');
-            const box = useEmbed ? info.embedBox : info.appArea;
-            gpuBox = box;
-            boxW = box.w;
-            boxH = box.h;
-            state.hmi = boxW >= 2400 ? 'ID8' : 'ID7';
-            state.nv12 = !!info.videoNv12;
-            gpu.place({ x: box.x, y: box.y, w: box.w, h: box.h, scale: 1, ox: 0, oy: 0 });
-            if (screenVisible) {
-                gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
-                gpu.grab(true);
+            /* This app's RHMI state is LT_State_Wide (ID7) / LT_State_Wide_List
+             * (ID8), not LT_State_A4A_WelcomeApp. The renderer may offer embed
+             * on ID7, but embed only works inside that special RHMI template.
+             * Use the independent layer on both HMIs. */
+            if (!info.modes || info.modes.indexOf('layer') < 0 || !info.appArea) {
+                log.warn('mgu-render: layer mode unavailable; this app requires a layer for its RHMI page');
+            } else {
+                const box = info.appArea;
+                gpu.mode('layer');
+                gpuBox = box;
+                boxW = box.w;
+                boxH = box.h;
+                state.hmi = boxW >= 2400 ? 'ID8' : 'ID7';
+                state.nv12 = !!info.videoNv12;
+                gpu.place({ x: box.x, y: box.y, w: box.w, h: box.h, scale: 1, ox: 0, oy: 0 });
+                if (screenVisible) {
+                    gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
+                    gpu.grab(true);
+                }
             }
         }
         if (screenVisible) {
