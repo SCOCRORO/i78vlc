@@ -1,30 +1,40 @@
 {
   "schemaVersion": "1.3.0",
   "containers": {
-    "1000": {
-      "type": "logical",
-      "name": "logicalContainer",
-      "components": {
-        "1110": {
-          "type": "bookmark",
-          "name": "bookmark"
-        }
-      }
-    },
-    "3000": {
+    "1": {
       "type": "state",
       "name": "home",
       "components": {
-        "3220": {
+        "10": {
           "type": "title",
           "name": "homeTitle",
+          "properties": {
+            "Visible": { "value": 1, "type": "UInt" }
+          },
           "rows": [
-            {
-              "Text": {
-                "value": "SID_0",
-                "type": "StringId"
-              }
-            }
+            { "Text": { "value": "SID_0", "type": "StringId" } }
+          ]
+        },
+        "20": {
+          "type": "label",
+          "name": "homeStatus",
+          "properties": {
+            "Visible": { "value": 1, "type": "UInt" },
+            "Focusable": { "value": 0, "type": "UInt" }
+          },
+          "rows": [
+            { "Text": { "value": "SID_0", "type": "StringId" } }
+          ]
+        },
+        "21": {
+          "type": "button",
+          "name": "homeOpen",
+          "properties": {
+            "Visible": { "value": 1, "type": "UInt" },
+            "Focusable": { "value": 3, "type": "UInt" }
+          },
+          "rows": [
+            { "Text": { "value": "SID_0", "type": "StringId" } }
           ]
         }
       }

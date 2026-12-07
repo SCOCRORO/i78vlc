@@ -111,6 +111,8 @@ function startApp(deps) {
     let ctlSock = null;
     let ctlBuf = '';
     let videoRegistered = false;
+    let screenVisible = true;
+    let gpuBox = { x: 0, y: 76, w: boxW, h: boxH };
 
     const carAudio = deps.carAudio || createCarAudio({
         commandControl: deps.commandControl,
@@ -317,19 +319,26 @@ function startApp(deps) {
             const useEmbed = info.modes && info.modes.indexOf('embed') >= 0;
             gpu.mode(useEmbed ? 'embed' : 'layer');
             const box = useEmbed ? info.embedBox : info.appArea;
+            gpuBox = box;
             boxW = box.w;
             boxH = box.h;
             state.hmi = boxW >= 2400 ? 'ID8' : 'ID7';
             state.nv12 = !!info.videoNv12;
             gpu.place({ x: box.x, y: box.y, w: box.w, h: box.h, scale: 1, ox: 0, oy: 0 });
-            gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
-            gpu.grab(true);
+            if (screenVisible) {
+                gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
+                gpu.grab(true);
+            }
         }
-        gpu.show(true);
-        redraw();
+        if (screenVisible) {
+            gpu.show(true);
+            redraw();
+        }
         if (!keepaliveTimer && !(gpu.opts && gpu.opts.file)) {
             keepaliveTimer = setInterval(function () {
-                if (gpu.ready && state.screen === 'player') gpu.show(true);
+                if (!gpu.ready || !screenVisible) return;
+                if (typeof gpu.alive === 'function') gpu.alive();
+                else gpu.show(true);
             }, KEEPALIVE_MS);
         }
     });
@@ -415,12 +424,28 @@ function startApp(deps) {
 
     return {
         state: state,
+        gpu: gpu,
         safety: safety,
         carAudio: carAudio,
         playFile: playFile,
         stopPlayback: stopPlayback,
         runAction: runAction,
         redraw: redraw,
+        setScreenVisible: function (vis) {
+            screenVisible = !!vis;
+            safety.setVisible(screenVisible);
+            if (!gpu.ready) return;
+            if (screenVisible) {
+                gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
+                gpu.grab(true);
+                gpu.show(true);
+                redraw();
+            } else {
+                gpu.show(false);
+                gpu.claim([]);
+                gpu.grab(false);
+            }
+        },
         setBox: function (w, h) { boxW = w; boxH = h; state.hmi = w >= 2400 ? 'ID8' : 'ID7'; },
         shutdown: function () {
             safety.stop();
@@ -464,15 +489,27 @@ function bootOap() {
             ]).then(function (pair) {
                 if (inst) inst.carAudio.setProxies(pair[0], pair[1]);
             }).catch(function (e) { log.warn('AudioManager unavailable: ' + e); });
-        },
-        onShown: function () {
-            if (inst) {
-                inst.safety.setVisible(true);
-                inst.redraw();
+
+            if (inst && inst.gpu && !inst.gpu.ready) {
+                return new Promise(function (resolve) {
+                    let done = false;
+                    const finish = function () {
+                        if (done) return;
+                        done = true;
+                        clearTimeout(timer);
+                        inst.gpu.removeListener('ready', finish);
+                        resolve();
+                    };
+                    const timer = setTimeout(finish, 1200);
+                    inst.gpu.once('ready', finish);
+                });
             }
         },
+        onShown: function () {
+            if (inst) inst.setScreenVisible(true);
+        },
         onHidden: function () {
-            if (inst) inst.safety.setVisible(false);
+            if (inst) inst.setScreenVisible(false);
         },
         onShutdown: function () {
             if (inst) inst.shutdown();

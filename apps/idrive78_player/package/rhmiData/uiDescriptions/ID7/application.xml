@@ -1,18 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <application>
-    <container id="1000" type="logical">
-        <layoutGroup id="1100">
-            <component id="1110" type="bookmark"/>
-        </layoutGroup>
-    </container>
-    <container id="3000" type="state" widget="LT_State_Wide">
-        <layoutGroup id="3200" name="Titlebar">
-            <component id="3220" type="title">
+    <container id="1" type="state" widget="LT_State_Wide">
+        <layoutGroup id="102" name="Titlebar">
+            <component id="10" type="title">
                 <property id="2" value="1"/>
             </component>
         </layoutGroup>
-        <layoutGroup id="3400" name="List">
+        <layoutGroup id="103" name="List">
             <property id="3" value="1"/>
+            <component id="20" type="label" widget="LT_Label_1Row">
+                <property id="2" value="1"/>
+                <property id="3" value="0"/>
+            </component>
+            <component id="21" type="button" widget="LT_Button_1Row">
+                <property id="2" value="1"/>
+                <property id="3" value="3"/>
+            </component>
         </layoutGroup>
     </container>
 </application>

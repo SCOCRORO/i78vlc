@@ -118,10 +118,6 @@ class Host extends OnlineApp {
         const d = ours.getDescription();
         return ours.init()
             .then(() => this.rhmiApplication.mapEntryState(d.uuid, root))
-            .then(() => Promise.resolve()
-                .then(() => ours.entryPoint.setText(d.textId))
-                .then(() => (d.icon ? ours.entryPoint.setIcon(d.icon) : undefined))
-                .catch((e) => this._say(`host: entry point text/icon: ${errText(e)}`)))
             .then(() => ours.setAvailability('ENABLED'))
             .then(() => this._say(`host: entry point ${d.uuid} ENABLED`));
     }

@@ -15,6 +15,18 @@
     "de.bmw.infotainment.hmi.resourcemanagement2.ResourceManager2": "*",
     "de.bmw.infotainment.hmi.resourcemanagement2.ResourceBundle2": "*",
     "de.bmw.infotainment.hmi.resourcemanagement2.StringBundle2": "*",
+    "de.bmw.infotainment.hmi.usecasemanagement.UseCaseInstance": "*",
+    "de.bmw.infotainment.hmi.usecasemanagement.UseCaseProvider": "*",
+    "de.bmw.infotainment.hmi.usecasemanagement.UseCaseRegistry": "*",
+    "de.bmw.infotainment.hmi.usecasemanagement.UseCaseContext": "*",
+    "de.bmw.infotainment.hmi.hmicontext.HMIContext": {
+      "instances": ["HMI_CID"],
+      "attributes": { "currentDisplayLanguage": "rs" }
+    },
+    "de.bmw.infotainment.hmi.hmicontext2.HMIContext2": {
+      "instances": ["1"],
+      "attributes": { "currentDisplayLanguage": "rs" }
+    },
     "de.bmw.infotainment.telematic.oap.PrivateEntryPoint": {
       "instances": ["${userId}"],
       "methods": ["registerEntryPoint", "unregisterEntryPoint", "setSelected", "setAvailability"]
@@ -41,6 +53,7 @@
       "methods": ["getValueJSON", "setFilterForProvisioningData"]
     },
     "de.bmw.infotainment.certification.Certification": "*",
+    "de.bmw.infotainment.vehicle.Vehicle": "*",
     "de.bmw.infotainment.vehicle.Vehicle2": "*",
     "de.bmw.infotainment.controlelements.FrontCCU": {
       "instances": ["1"],
