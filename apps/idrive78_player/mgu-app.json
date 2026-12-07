@@ -7,7 +7,15 @@
   "mguLocalOnly": true,
   "tree": "package",
   "modules": [
-    "src/main.js"
+    "src/main.js",
+    "src/ui.js",
+    "src/safety.js",
+    "src/car_audio.js",
+    "lib/mgu_render_client.js",
+    "lib/record.js",
+    "lib/canvas.js",
+    "lib/fonts.js",
+    "lib/i18n.js"
   ],
   "sdk": [
     "oap-sdk/src/core/OnlineApp.js",

@@ -1,0 +1,420 @@
+'use strict';
+/**
+ * main.js - OAP OnlineApp entrypoint for iDrive 7 & 8 Video Player.
+ * Connects RenderClient (mgu-render/1), idrive78-player-d (ctl.sock), car_audio, safety, and UI.
+ * Node 8.16.2 compatible.
+ */
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const { RenderClient } = require('../lib/mgu_render_client.js');
+const kit = require('../lib/record.js');
+const { createCarAudio } = require('./car_audio.js');
+const { createSafetyGuard } = require('./safety.js');
+const ui = require('./ui.js');
+
+const CTL_SOCK = process.env.IDRIVE78_CTL_SOCK || '/run/idrive78-player/ctl.sock';
+const VIDEO_ID = 1;
+const FRAME_FILE = process.env.IDRIVE78_FRAME_FILE || '/dev/shm/mgu-video-idrive78';
+const KEEPALIVE_MS = 800;
+const OSD_HIDE_MS = 4000;
+
+function startApp(deps) {
+    deps = deps || {};
+    const log = deps.log || console;
+    const dataDir = deps.dataDir || process.cwd();
+    const posFile = path.join(dataDir, 'positions.json');
+
+    let positions = {};
+    try { positions = JSON.parse(fs.readFileSync(posFile, 'utf8')); } catch (_) {}
+
+    function savePosition(file, pos, dur) {
+        if (!file || !(pos > 5)) return;
+        const key = file.name + ':' + file.size;
+        positions[key] = { pos: Math.floor(pos), dur: Math.floor(dur || 0), at: Date.now() };
+        const keys = Object.keys(positions);
+        if (keys.length > 100) {
+            keys.sort(function (a, b) { return (positions[a].at || 0) - (positions[b].at || 0); });
+            delete positions[keys[0]];
+        }
+        try { fs.writeFileSync(posFile, JSON.stringify(positions)); } catch (_) {}
+    }
+
+    const state = {
+        screen: 'browser',
+        hmi: fs.existsSync('/usr/lib/oap-mainapp21') ? 'ID8' : 'ID7',
+        mountsCount: 0,
+        files: [],
+        page: 0,
+        focusIdx: 0,
+        playing: false,
+        paused: false,
+        videoAllowed: true,
+        osdVisible: true,
+        title: '',
+        vw: 1280,
+        vh: 720,
+        hw: false,
+        nv12: false,
+        pos: 0,
+        dur: 0,
+        aspect: 'fit',
+        gainDb: 9,
+        even: true,
+        audioTracks: [],
+        audioIdx: -1,
+        audioLabel: '',
+        audioShort: 'Audio',
+        videoId: VIDEO_ID,
+    };
+
+    let currentFile = null;
+    let lastItems = [];
+    let boxW = state.hmi === 'ID8' ? 2880 : 1796;
+    let boxH = state.hmi === 'ID8' ? 764 : 632;
+    let osdTimer = null;
+    let keepaliveTimer = null;
+    let lastTapTime = 0;
+    let lastTapSide = null;
+    let ctlSock = null;
+    let ctlBuf = '';
+    let videoRegistered = false;
+
+    const carAudio = deps.carAudio || createCarAudio({
+        commandControl: deps.commandControl,
+        routingObserver: deps.routingObserver,
+        dataDir: dataDir,
+        log: log,
+    });
+
+    const gpu = deps.gpu || new RenderClient('idrive78_player', log, { kit: kit });
+
+    function sendCtl(obj) {
+        if (ctlSock && !ctlSock.destroyed && ctlSock.writable) {
+            try { ctlSock.write(JSON.stringify(obj) + '\n'); } catch (_) {}
+        }
+    }
+
+    function syncVideoRegistration() {
+        const want = state.screen === 'player' && state.playing && state.videoAllowed;
+        if (want && !videoRegistered && gpu.ready) {
+            gpu.video(VIDEO_ID, FRAME_FILE);
+            videoRegistered = true;
+        } else if (!want && videoRegistered && gpu.ready) {
+            gpu.video(VIDEO_ID, null);
+            videoRegistered = false;
+        }
+    }
+
+    function redraw() {
+        if (!gpu.ready) return;
+        syncVideoRegistration();
+        const r = ui.renderFrame(state, boxW, boxH);
+        lastItems = r.items;
+        gpu.frame(r.rec);
+    }
+
+    function pokeOsd() {
+        state.osdVisible = true;
+        if (osdTimer) clearTimeout(osdTimer);
+        if (state.screen === 'player' && !state.paused && state.videoAllowed) {
+            osdTimer = setTimeout(function () {
+                state.osdVisible = false;
+                redraw();
+            }, OSD_HIDE_MS);
+        }
+        redraw();
+    }
+
+    function stopPlayback() {
+        if (currentFile) savePosition(currentFile, state.pos, state.dur);
+        state.playing = false;
+        state.paused = false;
+        state.screen = 'browser';
+        state.focusIdx = 0;
+        syncVideoRegistration();
+        sendCtl({ op: 'stop' });
+        carAudio.release();
+        redraw();
+    }
+
+    const safety = createSafetyGuard({
+        onPolicyChange: function (allowed) {
+            state.videoAllowed = allowed;
+            if (state.playing) {
+                sendCtl({ op: 'video', on: allowed });
+                syncVideoRegistration();
+                if (!allowed) state.osdVisible = true;
+                redraw();
+            }
+        },
+        onExit: function () {
+            if (state.playing) stopPlayback();
+        },
+    });
+
+    function playFile(f) {
+        currentFile = f;
+        state.title = f.name;
+        state.screen = 'player';
+        state.playing = true;
+        state.paused = false;
+        state.focusIdx = 3; /* Play/Pause (after scrub, Lista, -10s) */
+        const saved = positions[f.name + ':' + f.size];
+        const startPos = (saved && saved.pos > 5 && (!saved.dur || saved.pos < saved.dur - 15)) ? saved.pos : 0;
+
+        carAudio.acquire(function () {
+            sendCtl({
+                op: 'play',
+                source: f.path,
+                start: startPos,
+                maxW: state.hmi === 'ID8' ? 1920 : 1796,
+                maxH: state.hmi === 'ID8' ? 1080 : 720,
+                nv12: !!state.nv12,
+                gainDb: state.gainDb,
+                even: state.even,
+            });
+            sendCtl({ op: 'video', on: safety.isVideoAllowed() });
+            pokeOsd();
+        });
+    }
+
+    function runAction(act) {
+        if (!act) return;
+        if (act.type === 'refresh') {
+            sendCtl({ op: 'scan_usb' });
+        } else if (act.type === 'page') {
+            state.page = Math.max(0, state.page + act.delta);
+            state.focusIdx = 0;
+            redraw();
+        } else if (act.type === 'play_idx') {
+            const f = state.files[act.index];
+            if (f) playFile(f);
+        } else if (act.type === 'back') {
+            stopPlayback();
+        } else if (act.type === 'toggle_pause') {
+            state.paused = !state.paused;
+            sendCtl({ op: state.paused ? 'pause' : 'resume' });
+            pokeOsd();
+        } else if (act.type === 'seek_rel') {
+            const target = Math.max(0, Math.min(state.dur || 999999, state.pos + act.delta));
+            state.pos = target;
+            sendCtl({ op: 'seek', sec: target });
+            pokeOsd();
+        } else if (act.type === 'next_aspect') {
+            const modes = ['fit', 'fill', '16_9', '4_3'];
+            state.aspect = modes[(modes.indexOf(state.aspect) + 1) % modes.length];
+            pokeOsd();
+        } else if (act.type === 'toggle_dsp') {
+            state.even = !state.even;
+            state.gainDb = state.even ? 9 : 0;
+            sendCtl({ op: 'even', on: state.even });
+            sendCtl({ op: 'gain', db: state.gainDb });
+            pokeOsd();
+        } else if (act.type === 'next_audio') {
+            if (state.audioTracks.length > 1) {
+                const cur = state.audioTracks.findIndex(function (t) { return t.id === state.audioIdx; });
+                const next = state.audioTracks[(cur + 1) % state.audioTracks.length];
+                if (next) sendCtl({ op: 'audio_track', idx: next.id });
+            }
+            pokeOsd();
+        }
+    }
+
+    function connectCtl() {
+        ctlSock = net.createConnection(CTL_SOCK);
+        ctlSock.on('connect', function () {
+            sendCtl({ op: 'scan_usb' });
+        });
+        ctlSock.on('data', function (chunk) {
+            ctlBuf += chunk.toString('utf8');
+            let nl;
+            while ((nl = ctlBuf.indexOf('\n')) >= 0) {
+                const line = ctlBuf.slice(0, nl).trim();
+                ctlBuf = ctlBuf.slice(nl + 1);
+                if (!line) continue;
+                try {
+                    const ev = JSON.parse(line);
+                    if (ev.ev === 'usb') {
+                        state.mountsCount = (ev.mounts || []).length;
+                        state.files = (ev.items || []).map(function (it) {
+                            const sv = positions[it.name + ':' + it.size];
+                            if (sv) { it.resumePos = sv.pos; it.resumeDur = sv.dur; }
+                            return it;
+                        });
+                        redraw();
+                    } else if (ev.ev === 'open') {
+                        state.vw = ev.w || 1280;
+                        state.vh = ev.h || 720;
+                        state.dur = ev.dur || 0;
+                        state.hw = !!ev.hw;
+                        state.audioTracks = ev.audio_tracks || [];
+                        state.audioIdx = ev.audio_idx;
+                        const tr = state.audioTracks.find(function (t) { return t.id === ev.audio_idx; });
+                        state.audioShort = tr ? (tr.lang || tr.codec).toUpperCase() : 'Audio';
+                        state.audioLabel = tr ? (tr.codec.toUpperCase() + ' ' + tr.ch + 'ch') : '';
+                        redraw();
+                    } else if (ev.ev === 'tick') {
+                        state.pos = ev.pos || 0;
+                        state.dur = ev.dur || state.dur;
+                        state.paused = !!ev.paused;
+                        if (state.osdVisible || !state.videoAllowed) redraw();
+                    } else if (ev.ev === 'audio_track') {
+                        state.audioIdx = ev.id;
+                        state.audioShort = String(ev.codec || 'AUD').toUpperCase();
+                        redraw();
+                    } else if (ev.ev === 'end') {
+                        stopPlayback();
+                    }
+                } catch (_) {}
+            }
+        });
+        ctlSock.on('error', function () {});
+    }
+
+    gpu.on('ready', function (screen, info) {
+        if (info) {
+            const useEmbed = info.modes && info.modes.indexOf('embed') >= 0;
+            gpu.mode(useEmbed ? 'embed' : 'layer');
+            const box = useEmbed ? info.embedBox : info.appArea;
+            boxW = box.w;
+            boxH = box.h;
+            state.hmi = boxW >= 2400 ? 'ID8' : 'ID7';
+            state.nv12 = !!info.videoNv12;
+            gpu.place({ x: box.x, y: box.y, w: box.w, h: box.h, scale: 1, ox: 0, oy: 0 });
+            gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
+            gpu.grab(true);
+        }
+        gpu.show(true);
+        redraw();
+        if (!keepaliveTimer && !(gpu.opts && gpu.opts.file)) {
+            keepaliveTimer = setInterval(function () {
+                if (gpu.ready && state.screen === 'player') gpu.show(true);
+            }, KEEPALIVE_MS);
+        }
+    });
+
+    gpu.on('touch', function (phase, x, y) {
+        if (phase !== 'up') return;
+        if (state.screen === 'player' && !state.osdVisible && state.videoAllowed) {
+            const now = Date.now();
+            const side = x < boxW / 3 ? 'L' : (x > boxW * 2 / 3 ? 'R' : 'C');
+            if (side !== 'C' && side === lastTapSide && now - lastTapTime < 450) {
+                runAction({ type: 'seek_rel', delta: side === 'L' ? -10 : 10 });
+                lastTapTime = now;
+                return;
+            }
+            lastTapTime = now;
+            lastTapSide = side;
+            pokeOsd();
+            return;
+        }
+        for (let i = 0; i < lastItems.length; i++) {
+            const it = lastItems[i];
+            if (x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h) {
+                state.focusIdx = i;
+                if (it.act && it.act.type === 'scrub' && state.dur > 0) {
+                    const ratio = Math.max(0, Math.min(1, (x - it.act.x) / it.act.w));
+                    const target = ratio * state.dur;
+                    state.pos = target;
+                    sendCtl({ op: 'seek', sec: target });
+                    pokeOsd();
+                } else {
+                    runAction(it.act);
+                }
+                return;
+            }
+        }
+        if (state.screen === 'player') {
+            state.osdVisible = false;
+            redraw();
+        }
+    });
+
+    gpu.on('ccu', function (ev) {
+        if (!ev) return;
+        if (ev.knob) {
+            if (state.screen === 'player' && !state.osdVisible && state.videoAllowed) {
+                runAction({ type: 'seek_rel', delta: ev.knob * 10 });
+                return;
+            }
+            if (lastItems.length > 0) {
+                state.focusIdx = (state.focusIdx + ev.knob + lastItems.length * 10) % lastItems.length;
+                redraw();
+            }
+        } else if (ev.press === 1) {
+            if (state.screen === 'player' && !state.osdVisible && state.videoAllowed) {
+                pokeOsd();
+            } else if (lastItems[state.focusIdx]) {
+                runAction(lastItems[state.focusIdx].act);
+            }
+        } else if (ev.tilt === 'SOUTH' || ev.tilt === 'EAST') {
+            if (lastItems.length > 0) {
+                state.focusIdx = (state.focusIdx + 1) % lastItems.length;
+                redraw();
+            }
+        } else if (ev.back) {
+            if (state.screen === 'player') stopPlayback();
+        }
+    });
+
+    gpu.on('closed', function () {
+        if (state.playing) stopPlayback();
+    });
+
+    gpu.on('close', function () {
+        if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null; }
+        if (osdTimer) { clearTimeout(osdTimer); osdTimer = null; }
+    });
+
+    if (!deps.skipConnect) {
+        connectCtl();
+        gpu.connect();
+        safety.start();
+    }
+
+    return {
+        state: state,
+        safety: safety,
+        carAudio: carAudio,
+        playFile: playFile,
+        stopPlayback: stopPlayback,
+        runAction: runAction,
+        redraw: redraw,
+        setBox: function (w, h) { boxW = w; boxH = h; state.hmi = w >= 2400 ? 'ID8' : 'ID7'; },
+        shutdown: function () {
+            safety.stop();
+            if (keepaliveTimer) clearInterval(keepaliveTimer);
+            if (osdTimer) clearTimeout(osdTimer);
+            stopPlayback();
+            if (ctlSock) try { ctlSock.destroy(); } catch (_) {}
+            if (gpu.close) gpu.close();
+        },
+    };
+}
+
+if (require.main === module && !process.env.IDRIVE78_NO_AUTOSTART) {
+    let app = null;
+    try {
+        const OnlineApp = require('oap-sdk/src/core/OnlineApp.js');
+        const oa = new OnlineApp('idrive78_player');
+        app = oa;
+        oa.on('ready', function () {
+            const inst = startApp({
+                commandControl: oa.someip && oa.someip('org.genivi.am.commandinterface.CommandControl', '1'),
+                routingObserver: oa.someip && oa.someip('org.genivi.am.routinginterface.RoutingControlObserver', '1'),
+                dataDir: oa.dataDir || '/tmp',
+                log: oa.log || console,
+            });
+            oa.on('vehicleSpeed', function (kmh) { inst.safety.updateSpeed(kmh); });
+            oa.on('visible', function (v) { inst.safety.setVisible(v); });
+            oa.on('focus', function (f) { inst.safety.setFocused(f); });
+            oa.on('stop', function () { inst.shutdown(); });
+        });
+    } catch (_) {
+        /* Standalone Node 8 test mode */
+        startApp();
+    }
+}
+
+module.exports = { startApp: startApp };

@@ -1,0 +1,42 @@
+{
+  "id": "idrive78_player",
+  "title": "Video Player",
+  "description": "Universal USB & network video player for iDrive 7 and iDrive 8 with hardware decoding and car speaker audio",
+  "version": "0.1.0",
+  "vendor": "SCOC",
+  "loggingId": "OAV1",
+  "iconGlyph": "VP",
+  "mguHmi": ["ID7", "ID8"],
+  "mguLocalOnly": true,
+  "oapAppSettings": {
+    "appStartType": "FOREGROUND",
+    "cpuLimit": 60,
+    "memoryThresholdKB": 196608
+  },
+  "signals": {
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    },
+    "org.genivi.am.commandinterface.CommandControl": {
+      "_instances": "1",
+      "_methods": [
+        "connect",
+        "disconnect",
+        "getListMainConnections"
+      ]
+    },
+    "org.genivi.am.routinginterface.RoutingControlObserver": {
+      "_instances": "1",
+      "_methods": [
+        "hookSourceAvailablityStatusChange"
+      ]
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Video Player"
+    }
+  ]
+}

@@ -3,15 +3,23 @@
   "kind": "tool",
   "version": "0.1.0",
   "title": "iDrive 7/8 Video Player Engine",
-  "description": "Native FFmpeg/MSDK decoder, libass subtitles, SmartX CarLife audio and read-only USB scanner.",
+  "description": "Native FFmpeg/MSDK decoder, SmartX CarLife audio and read-only USB scanner.",
   "mguHmi": ["ID7", "ID8"],
   "requires": {
     "mgu-deploy": "0.7.11",
-    "mgu-render": "0.6.11",
-    "mgu-python": "1.0.2"
+    "mgu-render": "0.6.11"
   },
-  "files": [],
-  "units": [],
+  "files": [
+    { "path": "idrive78-player-engine", "from": "../player-engine/build/out/idrive78-player-engine", "mode": "0755" },
+    { "path": "daemon.js", "from": "daemon.js", "mode": "0644" },
+    { "path": "usb_scanner.js", "from": "usb_scanner.js", "mode": "0644" }
+  ],
+  "units": [
+    { "name": "idrive78-player-d.service", "from": "systemd/idrive78-player-d.service" }
+  ],
+  "enable": [
+    { "unit": "idrive78-player-d.service", "target": "multi-user.target" }
+  ],
   "recmgr": ["idrive78-player-d"],
   "crashNames": ["idrive78-player-d", "idrive78-player-engine"]
 }
