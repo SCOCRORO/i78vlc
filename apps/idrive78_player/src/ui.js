@@ -130,6 +130,17 @@ function renderFrame(state, boxW, boxH) {
                          '  |  ' + (state.hmi || (isId8 ? 'ID8' : 'ID7'));
             drawTextTop(meta, boxW - px(460), px(29), px(24), THEME.muted, 'num');
 
+            if (state.audioPending || state.notice) {
+                const message = state.audioPending ? 'Se pregateste redarea...' : state.notice;
+                const nw = Math.min(boxW - px(120), px(1040));
+                const nh = px(66);
+                const nx = Math.round((boxW - nw) / 2);
+                const ny = Math.round((boxH - nh) / 2);
+                rec.roundRect(nx, ny, nw, nh, px(14), THEME.panel);
+                rec.strokeRoundRect(nx, ny, nw, nh, px(14), 2, state.audioPending ? THEME.blue : THEME.accent);
+                drawTextTop(trunc(message, isId8 ? 76 : 48), nx + px(26), ny + px(18), px(27), THEME.text, 'bold');
+            }
+
             /* Bottom OSD controls */
             const osdH = px(176);
             const osdY = boxH - osdH;

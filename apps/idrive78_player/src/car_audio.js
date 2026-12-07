@@ -9,6 +9,7 @@ const path = require('path');
 
 const SRC_CARLIFE = 287;
 const SINK_FRONT = 1024;
+const DEFAULT_CALL_TIMEOUT_MS = 5000;
 const LOCK_DIR = '/tmp/idrive78-287';
 
 function bootId() {
@@ -38,23 +39,31 @@ function isOk(reply) {
     return true;
 }
 
-function invoke(proxy, method, arg) {
+function invoke(proxy, method, arg, timeoutMs) {
     return new Promise(function (resolve, reject) {
         if (!proxy || typeof proxy[method] !== 'function') {
             reject(new Error('missing method ' + method));
             return;
         }
+        let settled = false;
+        const finish = function (err, value) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            if (err) reject(err);
+            else resolve(value);
+        };
+        const timer = setTimeout(function () {
+            finish(new Error(method + ' timed out after ' + timeoutMs + ' ms'));
+        }, timeoutMs || DEFAULT_CALL_TIMEOUT_MS);
         try {
             if (proxy[method].length >= 2) {
-                proxy[method](arg, function (err, res) {
-                    if (err) reject(err);
-                    else resolve(res);
-                });
+                proxy[method](arg, function (err, res) { finish(err, res); });
             } else {
-                Promise.resolve(proxy[method](arg)).then(resolve, reject);
+                Promise.resolve(proxy[method](arg)).then(function (res) { finish(null, res); }, finish);
             }
         } catch (e) {
-            reject(e);
+            finish(e);
         }
     });
 }
@@ -68,7 +77,8 @@ function createCarAudio(opts) {
     const stateFile = path.join(dataDir, 'audio-route.json');
 
     let activeConnId = null;
-    let claiming = false;
+    let acquirePromise = null;
+    const callTimeoutMs = typeof opts.callTimeoutMs === 'number' ? opts.callTimeoutMs : DEFAULT_CALL_TIMEOUT_MS;
 
     function setProxies(cmd, obs) {
         cmdProxy = cmd || cmdProxy;
@@ -101,7 +111,7 @@ function createCarAudio(opts) {
             clearSavedRoute();
             return Promise.resolve();
         }
-        return invoke(cmdProxy, 'disconnect', { mainConnectionID: saved.mainConnectionID })
+        return invoke(cmdProxy, 'disconnect', { mainConnectionID: saved.mainConnectionID }, callTimeoutMs)
             .catch(function () {})
             .then(function () {
                 clearSavedRoute();
@@ -109,19 +119,38 @@ function createCarAudio(opts) {
                 return invoke(obsProxy, 'hookSourceAvailablityStatusChange', {
                     sourceID: SRC_CARLIFE,
                     availability: { availability: 'A_UNAVAILABLE', availabilityReason: 0 },
-                }).catch(function () {});
+                }, callTimeoutMs).catch(function () {});
             });
     }
 
     function acquire(cb) {
         const done = cb || function () {};
-        if (activeConnId !== null) { done(null, activeConnId); return Promise.resolve(activeConnId); }
-        if (!cmdProxy || !obsProxy) { done(null, -1); return Promise.resolve(-1); }
-        if (claiming) return Promise.resolve(activeConnId);
-        claiming = true;
+        const notify = function (result) {
+            try { done(result.error || null, result.id); }
+            catch (e) { log.warn('AudioManager callback error: ' + (e && e.message ? e.message : e)); }
+        };
+        if (activeConnId !== null) {
+            const result = { error: null, id: activeConnId };
+            notify(result);
+            return Promise.resolve(result.id);
+        }
+        if (!cmdProxy || !obsProxy) {
+            const result = { error: new Error('AudioManager proxies unavailable'), id: -1 };
+            notify(result);
+            return Promise.resolve(-1);
+        }
+        /* A second tap while the first route request is pending must receive
+         * the same result. Returning activeConnId here used to skip its
+         * callback forever, leaving the video command unsent. */
+        if (acquirePromise) {
+            return acquirePromise.then(function (result) {
+                notify(result);
+                return result.id;
+            });
+        }
 
-        return cleanupStale()
-            .then(function () { return invoke(cmdProxy, 'getListMainConnections', {}); })
+        const operation = cleanupStale()
+            .then(function () { return invoke(cmdProxy, 'getListMainConnections', {}, callTimeoutMs); })
             .then(function (res) {
                 const conns = connections(res);
                 for (let i = 0; i < conns.length; i++) {
@@ -132,32 +161,32 @@ function createCarAudio(opts) {
                 return invoke(obsProxy, 'hookSourceAvailablityStatusChange', {
                     sourceID: SRC_CARLIFE,
                     availability: { availability: 'A_AVAILABLE', availabilityReason: 0 },
-                });
+                }, callTimeoutMs);
             })
             .then(function () {
-                return invoke(cmdProxy, 'connect', { sourceID: SRC_CARLIFE, sinkID: SINK_FRONT });
+                return invoke(cmdProxy, 'connect', { sourceID: SRC_CARLIFE, sinkID: SINK_FRONT }, callTimeoutMs);
             })
             .then(function (cres) {
-                claiming = false;
                 if (!cres || !isOk(cres)) {
-                    const err = new Error('AudioManager connect error: ' + JSON.stringify(cres));
-                    log.warn(err.message);
-                    done(err);
-                    return -1;
+                    throw new Error('AudioManager connect error: ' + JSON.stringify(cres));
                 }
                 activeConnId = cres.mainConnectionID;
                 saveRoute(activeConnId);
                 writeLock(true);
                 log.info('AudioManager connected 287 -> 1024 as #' + activeConnId);
-                done(null, activeConnId);
-                return activeConnId;
+                return { error: null, id: activeConnId };
             })
             .catch(function (err) {
-                claiming = false;
                 log.warn('AudioManager acquire error: ' + (err && err.message ? err.message : err));
-                done(err);
-                return -1;
+                return { error: err, id: -1 };
             });
+
+        acquirePromise = operation.then(function (result) {
+            acquirePromise = null;
+            notify(result);
+            return result;
+        });
+        return acquirePromise.then(function (result) { return result.id; });
     }
 
     function release(cb) {
@@ -170,7 +199,7 @@ function createCarAudio(opts) {
         }
         const id = activeConnId;
         activeConnId = null;
-        return invoke(cmdProxy, 'disconnect', { mainConnectionID: id })
+        return invoke(cmdProxy, 'disconnect', { mainConnectionID: id }, callTimeoutMs)
             .catch(function () {})
             .then(function () {
                 clearSavedRoute();
@@ -178,7 +207,7 @@ function createCarAudio(opts) {
                 return invoke(obsProxy, 'hookSourceAvailablityStatusChange', {
                     sourceID: SRC_CARLIFE,
                     availability: { availability: 'A_UNAVAILABLE', availabilityReason: 0 },
-                }).catch(function () {});
+                }, callTimeoutMs).catch(function () {});
             })
             .then(function () { done(); });
     }

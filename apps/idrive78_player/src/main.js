@@ -18,6 +18,7 @@ const VIDEO_ID = 1;
 const FRAME_FILE = process.env.IDRIVE78_FRAME_FILE || '/dev/shm/mgu-video-idrive78';
 const KEEPALIVE_MS = 800;
 const OSD_HIDE_MS = 4000;
+const AUDIO_ROUTE_WAIT_MS = 2000;
 
 function defaultDataDir() {
     if (typeof process.getuid === 'function') {
@@ -98,6 +99,7 @@ function startApp(deps) {
         audioLabel: '',
         audioShort: 'Audio',
         audioError: '',
+        audioPending: false,
         notice: '',
         videoId: VIDEO_ID,
     };
@@ -110,11 +112,13 @@ function startApp(deps) {
     let keepaliveTimer = null;
     let lastTapTime = 0;
     let lastTapSide = null;
-    let ctlSock = null;
+    let ctlSock = deps.ctlSock || null;
     let ctlBuf = '';
     let ctlRetryTimer = null;
     let shuttingDown = false;
     let videoRegistered = false;
+    let playStartTimer = null;
+    let playAttemptSeq = 0;
     let screenVisible = true;
     let gpuBox = { x: 0, y: 76, w: boxW, h: boxH };
 
@@ -165,10 +169,14 @@ function startApp(deps) {
     }
 
     function stopPlayback() {
+        playAttemptSeq++;
+        if (playStartTimer) { clearTimeout(playStartTimer); playStartTimer = null; }
         if (currentFile) savePosition(currentFile, state.pos, state.dur);
         state.playing = false;
         state.paused = false;
         state.screen = 'browser';
+        state.audioPending = false;
+        state.notice = '';
         state.focusIdx = 0;
         syncVideoRegistration();
         sendCtl({ op: 'stop' });
@@ -193,9 +201,12 @@ function startApp(deps) {
     });
 
     function playFile(f) {
+        const attempt = ++playAttemptSeq;
+        if (playStartTimer) { clearTimeout(playStartTimer); playStartTimer = null; }
         currentFile = f;
         state.audioError = '';
         state.notice = '';
+        state.audioPending = true;
         state.title = f.name;
         state.screen = 'player';
         state.playing = true;
@@ -203,9 +214,31 @@ function startApp(deps) {
         state.focusIdx = 3; /* Play/Pause */
         const saved = positions[f.name + ':' + f.size];
         const startPos = (saved && saved.pos > 5 && (!saved.dur || saved.pos < saved.dur - 15)) ? saved.pos : 0;
+        const routeWaitMs = typeof deps.audioRouteWaitMs === 'number' ? Math.max(0, deps.audioRouteWaitMs) : AUDIO_ROUTE_WAIT_MS;
+        let commandSent = false;
 
-        carAudio.acquire(function (audioRouteError) {
-            if (audioRouteError) log.warn('Audio route unavailable; trying video playback anyway: ' + audioRouteError);
+        /* AudioManager is optional for video. Some MGU firmware never answers
+         * one of its SOME/IP calls; never make the video start depend on that. */
+        const startEngine = function (audioRouteError, timedOut) {
+            if (commandSent) return;
+            if (attempt !== playAttemptSeq || !state.playing) {
+                if (!state.playing && !audioRouteError && carAudio.isConnected && carAudio.isConnected()) carAudio.release();
+                return;
+            }
+            commandSent = true;
+            if (playStartTimer) { clearTimeout(playStartTimer); playStartTimer = null; }
+            state.audioPending = false;
+            if (audioRouteError || timedOut) {
+                const why = timedOut ? 'AudioManager timeout' : String(audioRouteError.message || audioRouteError);
+                state.audioError = why;
+                state.audioShort = 'NO AUDIO';
+                state.audioLabel = 'Video only: audio routing unavailable';
+                state.notice = 'Audio indisponibil. Pornesc video fara sunet.';
+                log.warn('Audio route unavailable; starting video without waiting: ' + why);
+            } else {
+                state.notice = '';
+                log.info('Audio route ready; starting video playback');
+            }
             sendCtl({
                 op: 'play',
                 source: f.path,
@@ -218,7 +251,35 @@ function startApp(deps) {
             });
             sendCtl({ op: 'video', on: safety.isVideoAllowed() });
             pokeOsd();
-        });
+        };
+
+        /* Give SmartX/AudioManager a short head start so audio is routed before
+         * the decoder opens ALSA. If it stalls, video-only playback still starts. */
+        playStartTimer = setTimeout(function () {
+            startEngine(new Error('AudioManager did not answer in ' + routeWaitMs + ' ms'), true);
+        }, routeWaitMs);
+
+        try {
+            const onAudioRoute = function (err, id) {
+                if (err) startEngine(err);
+                else if (id === -1) startEngine(new Error('AudioManager connection unavailable'));
+                else startEngine(null);
+            };
+            const pending = carAudio.acquire(onAudioRoute);
+            if (pending && typeof pending.then === 'function') {
+                pending.then(function (id) {
+                    if (id === -1) startEngine(new Error('AudioManager connection unavailable'));
+                    else startEngine(null);
+                }, startEngine);
+            }
+        } catch (e) {
+            startEngine(e);
+        }
+
+        /* The browser must leave immediately. Previously this redraw waited
+         * for the AudioManager callback too, so a stalled route left the file
+         * list on screen and looked like the Play action did nothing. */
+        pokeOsd();
     }
 
     function runAction(act) {
@@ -297,7 +358,8 @@ function startApp(deps) {
                         });
                         redraw();
                     } else if (ev.ev === 'open') {
-                        state.notice = '';
+                        state.audioPending = false;
+                        state.notice = ev.audio_error ? 'Video pornit fara sunet.' : '';
                         state.vw = ev.w || 1280;
                         state.vh = ev.h || 720;
                         state.dur = ev.dur || 0;
@@ -497,6 +559,7 @@ function startApp(deps) {
             safety.stop();
             if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null; }
             if (osdTimer) { clearTimeout(osdTimer); osdTimer = null; }
+            if (playStartTimer) { clearTimeout(playStartTimer); playStartTimer = null; }
             if (ctlRetryTimer) { clearTimeout(ctlRetryTimer); ctlRetryTimer = null; }
             stopPlayback();
             if (ctlSock) try { ctlSock.destroy(); } catch (_) {}

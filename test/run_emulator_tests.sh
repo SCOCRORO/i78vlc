@@ -16,7 +16,7 @@ docker run --rm --platform linux/amd64 \
     -v "$ROOT:/w" -w /w \
     -u "$(id -u):$(id -g)" \
     node:8.16.2-stretch \
-    sh -c 'node /w/test/e2e_id8_id7_test.js /w/test/out && node /w/test/online_host_lifecycle_test.js'
+    sh -c 'node /w/test/e2e_id8_id7_test.js /w/test/out && node /w/test/online_host_lifecycle_test.js && node /w/test/car_audio_resilience_test.js && node /w/test/play_start_test.js'
 
 echo "== [2/4] Ensuring mgu-render-test Docker image"
 if ! docker image inspect mgu-render-test >/dev/null 2>&1; then
