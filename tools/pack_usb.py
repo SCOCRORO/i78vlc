@@ -117,17 +117,26 @@ def pack_app():
     name = '%s@%s.tgz' % (mgu_app['id'], mgu_app['version'])
     out_tgz = os.path.join(PKG_DIR, name)
     sz, digest = write_tgz(out_tgz, members)
+
+    icon_src = os.path.join(app_dir, 'icon.png')
+    icon_name = mgu_app['id'] + '.png'
+    icon_bytes = open(icon_src, 'rb').read()
+    with open(os.path.join(OUT_DIR, icon_name), 'wb') as f:
+        f.write(icon_bytes)
+
     return {
         'id': mgu_app['id'],
         'kind': 'app',
         'version': mgu_app['version'],
-        'title': pkg_meta.get('name', mgu_app['title']),
+        'title': mgu_app.get('title', pkg_meta.get('name', mgu_app['id'])),
         'description': pkg_meta.get('description', ''),
         'mguHmi': rel.get('mguHmi', ['ID7', 'ID8']),
         'mguLocalOnly': True,
         'build': 'unit',
         'requires': rel.get('requires', {}),
         'uninstallable': True,
+        'icon': icon_name,
+        'iconSha256': sha256_bytes(icon_bytes),
         'artifact': {
             'name': name,
             'size': sz,
