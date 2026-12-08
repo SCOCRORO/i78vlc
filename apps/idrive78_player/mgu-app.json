@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "idrive78_player",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "title": "Video Player",
   "mguHmi": ["ID7", "ID8"],
   "mguLocalOnly": true,

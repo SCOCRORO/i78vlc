@@ -58,6 +58,7 @@ class Host extends OnlineApp {
         this.on('initialized', () => this._appInitialized().catch((e) => this._say(`host: start failed: ${errText(e)}`)));
         this.on('entryPointExecute', (uuid) => this._onEntryPointExecute(uuid));
         this.on('changeVisibility', (data) => {
+            this._say(`host: changeVisibility visible=${String(data && data.visible)}`);
             if (data && data.visible === false) this._setVisible(false);
         });
         this.on('shutdown', (reason) => this._handleShutdown(reason));
@@ -102,6 +103,7 @@ class Host extends OnlineApp {
             this._boundRhmi = rhmi;
             rhmi.on('applicationStackChanged', (stack) => {
                 const keys = stack && typeof stack === 'object' ? Object.keys(stack) : [];
+                this._say(`host: applicationStackChanged keys=${keys.join(',') || '(empty)'}`);
                 if (!keys.length) return;
                 if (Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP')) this._shown();
                 else if (this._sawForeground) this._setVisible(false);

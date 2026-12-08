@@ -130,6 +130,12 @@ function renderFrame(state, boxW, boxH) {
                          '  |  ' + (state.hmi || (isId8 ? 'ID8' : 'ID7'));
             drawTextTop(meta, boxW - px(460), px(29), px(24), THEME.muted, 'num');
 
+            const logW = px(132), logX = boxW - logW - px(24), logY = px(14);
+            rec.roundRect(logX, logY, logW, px(54), px(10), state.debugVisible ? THEME.accentSoft : THEME.card);
+            rec.strokeRoundRect(logX, logY, logW, px(54), px(10), 1, state.debugVisible ? THEME.accent : THEME.border);
+            drawTextTop(state.debugVisible ? 'LOG: ON' : 'LOG', logX + px(26), logY + px(13), px(23), THEME.text, 'bold');
+            pushItem('debug', logX, logY, logW, px(54), { type: 'toggle_debug' }, px(10));
+
             if (state.audioPending || state.notice) {
                 const message = state.audioPending ? 'Se pregateste redarea...' : state.notice;
                 const nw = Math.min(boxW - px(120), px(1040));
@@ -183,6 +189,8 @@ function renderFrame(state, boxW, boxH) {
                 pushItem(b.id, bx, by, bw, bh, b.act, px(12));
             }
         }
+
+        if (state.debugVisible) drawDebugPanel(rec, state, boxW, boxH, sc, drawTextTop, THEME);
     } else {
         /* USB Media Browser Screen */
         rec.clear(THEME.bg);
@@ -194,15 +202,24 @@ function renderFrame(state, boxW, boxH) {
         rec.roundRect(pad, px(28), px(12), px(52), px(6), THEME.accent);
         drawTextTop('iDrive 7/8 Video Player', pad + px(28), px(31), px(38), THEME.text, 'bold');
 
-        const badge = (state.hmi || (isId8 ? 'ID8' : 'ID7')) + '  |  ' + (state.mountsCount || 0) + ' USB';
-        drawTextTop(badge, boxW - px(480), px(39), px(26), THEME.muted, 'num');
-
         const refBtnW = px(200), refBtnH = px(56);
         const refX = boxW - pad - refBtnW, refY = px(26);
         rec.roundRect(refX, refY, refBtnW, refBtnH, px(12), THEME.card);
         rec.strokeRoundRect(refX, refY, refBtnW, refBtnH, px(12), 1, THEME.border);
         drawTextTop('Rescaneaza', refX + px(28), refY + px(13), px(26), THEME.text, 'bold');
         pushItem('refresh', refX, refY, refBtnW, refBtnH, { type: 'refresh' }, px(12));
+
+        const dbgX = refX - px(150) - px(14);
+        rec.roundRect(dbgX, refY, px(150), refBtnH, px(12), state.debugVisible ? THEME.accentSoft : THEME.card);
+        rec.strokeRoundRect(dbgX, refY, px(150), refBtnH, px(12), 1, state.debugVisible ? THEME.accent : THEME.border);
+        drawTextTop(state.debugVisible ? 'LOG: ON' : 'LOG', dbgX + px(30), refY + px(13), px(26), THEME.text, 'bold');
+        pushItem('debug', dbgX, refY, px(150), refBtnH, { type: 'toggle_debug' }, px(12));
+
+        /* The USB badge has to end left of the LOG button: it is drawn from its
+         * left edge, so reserve the room the label needs rather than letting the
+         * buttons paint over it. */
+        const badge = (state.hmi || (isId8 ? 'ID8' : 'ID7')) + '  |  ' + (state.mountsCount || 0) + ' USB';
+        drawTextTop(badge, dbgX - px(300), px(39), px(26), THEME.muted, 'num');
 
         const noticeH = state.notice ? px(68) : 0;
         const listY = headerH + px(24) + noticeH;
@@ -289,6 +306,8 @@ function renderFrame(state, boxW, boxH) {
         pushItem('browser_dsp', dspX, fy, px(320), fbh, { type: 'toggle_dsp' }, px(12));
     }
 
+    if (state.debugVisible && state.screen !== 'player') drawDebugPanel(rec, state, boxW, boxH, sc, drawTextTop, THEME);
+
     if (items.length > 0) {
         const fi = Math.max(0, Math.min(items.length - 1, focusIdx));
         const it = items[fi];
@@ -298,10 +317,36 @@ function renderFrame(state, boxW, boxH) {
     return { rec: rec, items: items };
 }
 
+/* The diagnostic overlay stays below the screen's header / top bar, so the LOG
+ * button that toggles it is never covered by it. */
+function debugPanelLayout(screen, boxW, boxH, sc) {
+    const px = function (v) { return Math.round(v * sc); };
+    const w = Math.min(boxW - px(48), px(1120));
+    const y = screen === 'player' ? px(96) : px(132);
+    const h = Math.min(boxH - y - px(24), px(390));
+    return { x: boxW - w - px(24), y: y, w: w, h: h };
+}
+
+function drawDebugPanel(rec, state, boxW, boxH, sc, drawTextTop, theme) {
+    const px = function (v) { return Math.round(v * sc); };
+    const p = debugPanelLayout(state.screen, boxW, boxH, sc);
+    const x = p.x, y = p.y, w = p.w, h = p.h;
+    rec.roundRect(x, y, w, h, px(14), '#080C12EE');
+    rec.strokeRoundRect(x, y, w, h, px(14), 2, theme.blue);
+    drawTextTop('DIAGNOSTIC LOG  |  ' + (state.hmi || 'MGU'), x + px(22), y + px(16), px(24), theme.blue, 'bold');
+    const lines = (state.debugLogs || []).slice(-7);
+    if (!lines.length) lines.push('Waiting for lifecycle events...');
+    for (let i = 0; i < lines.length; i++) {
+        drawTextTop(lines[i], x + px(22), y + px(56 + i * 42), px(20), theme.text, 'label');
+    }
+    drawTextTop('Press LOG to close', x + px(22), y + h - px(34), px(17), theme.muted, 'label');
+}
+
 module.exports = {
     THEME: THEME,
     fmtTime: fmtTime,
     fmtBytes: fmtBytes,
     computeAspectBox: computeAspectBox,
+    debugPanelLayout: debugPanelLayout,
     renderFrame: renderFrame,
 };

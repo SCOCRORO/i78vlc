@@ -82,6 +82,15 @@ setTimeout(() => {
             assert.strictEqual(lastApp._availability, 'ENABLED', 'entry point is enabled');
             assert.strictEqual(rhmi.opened, 'entry-uuid', 'entry point is opened');
             assert.ok(logs.some((line) => line.indexOf('RHMI screen ready') >= 0));
+            rhmi.emit('applicationStackChanged', { ROOT_APP: true });
+            rhmi.emit('applicationStackChanged', { OTHER_APP: true });
+            assert.ok(logs.some((line) => line.indexOf('applicationStackChanged keys=ROOT_APP') >= 0),
+                'foreground stack transitions must be observable');
+            assert.ok(logs.some((line) => line.indexOf('applicationStackChanged keys=OTHER_APP') >= 0),
+                'non-root stack transitions must be observable');
+            lastApp.emit('changeVisibility', { visible: false });
+            assert.ok(logs.some((line) => line.indexOf('changeVisibility visible=false') >= 0),
+                'OAP visibility changes must be observable');
             console.log('PASS  OAP background start -> foreground entry point initializes RHMI and renderer');
         }).catch((e) => {
             console.error(e);

@@ -15,6 +15,7 @@ const { createCarAudio } = require(path.join(ROOT, 'apps/idrive78_player/src/car
 const { createSafetyGuard } = require(path.join(ROOT, 'apps/idrive78_player/src/safety.js'));
 const { RenderClient } = require(path.join(ROOT, 'apps/idrive78_player/src/mgu_render_client.js'));
 const kit = require(path.join(ROOT, 'apps/idrive78_player/src/record.js'));
+const ui = require(path.join(ROOT, 'apps/idrive78_player/src/ui.js'));
 const { startApp } = require(path.join(ROOT, 'apps/idrive78_player/src/main.js'));
 
 function mkdirp(dir) {
@@ -186,7 +187,16 @@ mkdirp(OUT_DIR);
     FakeGpu.prototype.frame = function () { this.calls.push(['frame']); return true; };
 
     const gpu = new FakeGpu();
-    startApp({ gpu: gpu, dataDir: OUT_DIR, skipConnect: true });
+    const logs = [];
+    const app = startApp({
+        gpu: gpu,
+        dataDir: OUT_DIR,
+        skipConnect: true,
+        log: {
+            info: function (line) { logs.push(String(line)); },
+            warn: function (line) { logs.push(String(line)); },
+        },
+    });
     gpu.emit('ready', { w: 1920, h: 720 }, {
         modes: ['layer', 'embed'],
         appArea: { x: 108, y: 82, w: 1790, h: 638 },
@@ -203,7 +213,49 @@ mkdirp(OUT_DIR);
     });
     assert.ok(gpu.calls.some(function (c) { return c[0] === 'frame'; }),
         'the first UI frame should be sent after renderer readiness');
+    gpu.emit('state', { mode: 'layer', onScreen: false, front: false });
+    gpu.emit('closed');
+    assert.ok(logs.some(function (line) { return line.indexOf('state mode=layer onScreen=false front=false') >= 0; }),
+        'renderer visibility state must be logged for diagnosis');
+    assert.ok(logs.some(function (line) { return line.indexOf('renderer CLOSED app surface') >= 0; }),
+        'renderer surface closure must be logged for diagnosis');
+    app.runAction({ type: 'toggle_debug' });
+    assert.strictEqual(app.state.debugVisible, true, 'diagnostic panel can be opened from the UI');
+    assert.ok(app.state.debugLogs.length >= 2, 'renderer events are retained for the on-screen log');
     console.log('PASS  ID7 renderer mode (standard RHMI page selects layer and appArea)');
+})();
+
+/* 3e. The LOG toggle must stay tappable on both HMIs: not painted over by
+ * Rescaneaza in the browser header, and not covered by the panel it opens. */
+(function testDiagnosticOverlayLayout() {
+    const sizes = [{ w: 2880, h: 764, hmi: 'ID8' }, { w: 1796, h: 632, hmi: 'ID7' }];
+    sizes.forEach(function (s) {
+        const sc = s.w >= 2400 ? 1 : s.w / 1920;
+        const browser = ui.renderFrame({
+            screen: 'browser', hmi: s.hmi, files: [], mountsCount: 2, page: 0, vim: true, even: true, gainDb: 9,
+        }, s.w, s.h);
+        const dbg = browser.items.filter(function (i) { return i.id === 'debug'; })[0];
+        const refresh = browser.items.filter(function (i) { return i.id === 'refresh'; })[0];
+        assert.ok(dbg && refresh, s.hmi + ': browser header must expose LOG and Rescaneaza');
+        assert.ok(dbg.x + dbg.w <= refresh.x, s.hmi + ': LOG must not overlap Rescaneaza');
+
+        const panel = ui.debugPanelLayout('browser', s.w, s.h, sc);
+        assert.ok(panel.y >= dbg.y + dbg.h, s.hmi + ': log panel must start below the browser header');
+        assert.ok(panel.x >= 0 && panel.y >= 0 && panel.x + panel.w <= s.w && panel.y + panel.h <= s.h,
+            s.hmi + ': log panel must stay on screen');
+
+        const player = ui.renderFrame({
+            screen: 'player', hmi: s.hmi, playing: true, videoAllowed: true, osdVisible: true,
+            vw: 1280, vh: 720, dur: 100, pos: 10, debugVisible: true,
+        }, s.w, s.h);
+        const plog = player.items.filter(function (i) { return i.id === 'debug'; })[0];
+        assert.ok(plog, s.hmi + ': player top bar must expose LOG');
+        const ppanel = ui.debugPanelLayout('player', s.w, s.h, sc);
+        assert.ok(ppanel.y >= plog.y + plog.h, s.hmi + ': log panel must start below the LOG button');
+        assert.ok(ppanel.x + ppanel.w <= s.w && ppanel.y + ppanel.h <= s.h,
+            s.hmi + ': player log panel must stay on screen');
+    });
+    console.log('PASS  diagnostic LOG layout (clear of Rescaneaza and of its own panel on ID7/ID8)');
 })();
 
 /* 4. Generate real mgu-render/1 replay sessions for ID8 (2880x764) & ID7 (1796x632) */

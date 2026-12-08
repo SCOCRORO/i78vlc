@@ -101,8 +101,19 @@ function startApp(deps) {
         audioError: '',
         audioPending: false,
         notice: '',
+        debugVisible: false,
+        debugLogs: [],
         videoId: VIDEO_ID,
     };
+
+    function diag(message, level) {
+        const line = new Date().toISOString().slice(11, 19) + ' ' + String(message);
+        state.debugLogs.push(line);
+        if (state.debugLogs.length > 12) state.debugLogs.shift();
+        const fn = level === 'warn' ? log.warn : log.info;
+        if (fn) fn.call(log, String(message));
+        if (gpu && gpu.ready) redraw();
+    }
 
     let currentFile = null;
     let lastItems = [];
@@ -321,6 +332,9 @@ function startApp(deps) {
             safety.setVim(state.vim);
             saveSettings();
             if (state.screen === 'player') pokeOsd(); else redraw();
+        } else if (act.type === 'toggle_debug') {
+            state.debugVisible = !state.debugVisible;
+            redraw();
         } else if (act.type === 'next_audio') {
             if (state.audioTracks.length > 1) {
                 const cur = state.audioTracks.findIndex(function (t) { return t.id === state.audioIdx; });
@@ -337,7 +351,7 @@ function startApp(deps) {
         ctlSock = net.createConnection(CTL_SOCK);
         const sock = ctlSock;
         sock.on('connect', function () {
-            log.info('player daemon connected');
+            diag('daemon connected');
             sendCtl({ op: 'scan_usb' });
         });
         sock.on('data', function (chunk) {
@@ -401,12 +415,12 @@ function startApp(deps) {
             }
         });
         sock.on('error', function (e) {
-            log.warn('player daemon socket: ' + e.message);
+            diag('daemon socket: ' + e.message, 'warn');
         });
         sock.on('close', function () {
             if (ctlSock === sock) ctlSock = null;
             if (shuttingDown || ctlRetryTimer) return;
-            log.warn('player daemon disconnected; retrying');
+            diag('daemon disconnected; retrying', 'warn');
             ctlRetryTimer = setTimeout(function () {
                 ctlRetryTimer = null;
                 connectCtl();
@@ -421,7 +435,7 @@ function startApp(deps) {
              * on ID7, but embed only works inside that special RHMI template.
              * Use the independent layer on both HMIs. */
             if (!info.modes || info.modes.indexOf('layer') < 0 || !info.appArea) {
-                log.warn('mgu-render: layer mode unavailable; this app requires a layer for its RHMI page');
+                diag('renderer: layer mode unavailable', 'warn');
             } else {
                 const box = info.appArea;
                 gpu.mode('layer');
@@ -430,6 +444,7 @@ function startApp(deps) {
                 boxH = box.h;
                 state.hmi = boxW >= 2400 ? 'ID8' : 'ID7';
                 state.nv12 = !!info.videoNv12;
+                diag('renderer ready ' + state.hmi + ' layer=' + boxW + 'x' + boxH);
                 gpu.place({ x: box.x, y: box.y, w: box.w, h: box.h, scale: 1, ox: 0, oy: 0 });
                 if (screenVisible) {
                     gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
@@ -515,7 +530,14 @@ function startApp(deps) {
     });
 
     gpu.on('closed', function () {
+        diag('renderer CLOSED app surface', 'warn');
         if (state.playing) stopPlayback();
+    });
+
+    gpu.on('state', function (ev) {
+        if (!ev) return;
+        diag('renderer state mode=' + String(ev.mode) +
+            ' onScreen=' + String(!!ev.onScreen) + ' front=' + String(!!ev.front));
     });
 
     gpu.on('close', function () {
@@ -540,6 +562,7 @@ function startApp(deps) {
         redraw: redraw,
         setScreenVisible: function (vis) {
             screenVisible = !!vis;
+            diag('RHMI screen ' + (screenVisible ? 'VISIBLE' : 'HIDDEN'));
             safety.setVisible(screenVisible);
             if (!gpu.ready) return;
             if (screenVisible) {
