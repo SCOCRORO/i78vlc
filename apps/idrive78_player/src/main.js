@@ -13,6 +13,8 @@ const { createCarAudio } = require('./car_audio.js');
 const { createSafetyGuard } = require('./safety.js');
 const ui = require('./ui.js');
 
+/* Shown in the LOG panel, so a photo of it says which build runs. Bumped with the package version. */
+const APP_VERSION = '0.1.12';
 const CTL_SOCK = process.env.IDRIVE78_CTL_SOCK || '/run/idrive78-player/ctl.sock';
 const VIDEO_ID = 1;
 const FRAME_FILE = process.env.IDRIVE78_FRAME_FILE || '/dev/shm/mgu-video-idrive78';
@@ -135,6 +137,7 @@ function startApp(deps) {
         debugVisible: false,
         debugLogs: [],
         videoId: VIDEO_ID,
+        appVersion: APP_VERSION,
     };
 
     function diag(message, level) {
@@ -463,12 +466,13 @@ function startApp(deps) {
                 state.audioLabel = 'Video only: audio routing unavailable';
                 state.notice = 'Video pornit fara sunet. Reincerc automat...';
                 log.warn('Audio route unavailable; starting video without waiting: ' + why);
-                diag('audio route FAILED: ' + why, 'warn');
+                diag('audio route FAILED: ' + why + (carAudio.describe ? ' [' + carAudio.describe() + ']' : ''), 'warn');
                 scheduleAudioRetry();
             } else {
                 state.notice = '';
                 log.info('Audio route ready; starting video playback');
-                diag('audio route 287->1024 connected #' + String(carAudio.connectionId ? carAudio.connectionId() : '?'));
+                diag('audio route 287->1024 connected #' + String(carAudio.connectionId ? carAudio.connectionId() : '?') +
+                    (carAudio.describe ? ' ' + carAudio.describe() : ''));
             }
             sendCtl({
                 op: 'play',
@@ -941,7 +945,7 @@ function bootOap() {
                 someipBuilders.buildAndInitTypedProxy('org.genivi.am.routinginterface.RoutingControlObserver', '1', 10000),
             ]).then(function (pair) {
                 if (inst) inst.carAudio.setProxies(pair[0], pair[1]);
-                if (inst) inst.diag('AudioManager proxies ready');
+                if (inst) inst.diag('AudioManager proxies ready ' + (inst.carAudio.describe ? inst.carAudio.describe() : ''));
             }).catch(function (e) {
                 log.warn('AudioManager unavailable: ' + e);
                 if (inst) inst.diag('AudioManager unavailable: ' + e, 'warn');

@@ -48,31 +48,87 @@ async function testAudioManagerCallTimeout() {
     assert.strictEqual(audio.isConnected(), false);
 }
 
-/* The real oap-sdk typed proxy: method(args, timeoutMs) -> Promise, and a timeout that is not a number fails the call
- * with "Invalid timeout" (seen on the car: Proxy[CommandControl@1]::getListMainConnections ... Invalid timeout). */
-async function testSdkProxySignature() {
-    const calls = [];
-    const sdk = function (name, reply) {
-        return function (args, timeout) {
-            if (typeof timeout !== 'number' || !(timeout > 0)) {
-                return Promise.reject(new Error('Proxy[X@1]::' + name + ' failed due to Error: Invalid timeout'));
-            }
-            calls.push(name);
-            return Promise.resolve(reply);
+/* The oap-sdk proxy's call form is not documented; the car refused ours with "Invalid timeout" (a non-number where
+ * the native callMethod wants the timeout). Every form a proxy may have must connect the route, and a fake proxy
+ * refuses arguments of the wrong form the way the native binding does. */
+const ROUTE_CALLS = ['getListMainConnections', 'hookSourceAvailablityStatusChange', 'connect'];
+const REPLIES = {
+    getListMainConnections: { listConnections: [] },
+    connect: { mainConnectionID: 7, error: 'E_OK' },
+    disconnect: { error: 'E_OK' },
+    hookSourceAvailablityStatusChange: {},
+};
+const INPUTS = {
+    getListMainConnections: [],
+    connect: ['sourceID', 'sinkID'],
+    disconnect: ['mainConnectionID'],
+    hookSourceAvailablityStatusChange: ['sourceID', 'availability'],
+};
+function badTimeout(name) {
+    return Promise.reject(new Error('Proxy[X@1]::' + name + ' failed due to Error: Invalid timeout'));
+}
+function nativeCall(calls) {
+    /* the native binding: callMethod(name, struct, timeoutMs) */
+    return function (name, params, timeout) {
+        if (typeof timeout !== 'number' || !params || typeof params !== 'object') return badTimeout(name);
+        calls.push(name + ' ' + JSON.stringify(params));
+        return Promise.resolve(REPLIES[name]);
+    };
+}
+function structProxy(calls, names) {
+    const p = {};
+    names.forEach(function (name) {
+        p[name] = function (args, timeout) {
+            if (typeof timeout !== 'number' || !args || typeof args !== 'object') return badTimeout(name);
+            calls.push(name + ' ' + JSON.stringify(args));
+            return Promise.resolve(REPLIES[name]);
         };
-    };
-    const cmd = {
-        getListMainConnections: sdk('getListMainConnections', { listConnections: [] }),
-        connect: sdk('connect', { mainConnectionID: 7, error: 'E_OK' }),
-        disconnect: sdk('disconnect', { error: 'E_OK' }),
-    };
-    const obs = { hookSourceAvailablityStatusChange: sdk('hookSourceAvailablityStatusChange', {}) };
+    });
+    return p;
+}
+function positionalProxy(calls, names) {
+    const p = {};
+    names.forEach(function (name) {
+        p[name] = function () {
+            const a = Array.prototype.slice.call(arguments);
+            const timeout = a[INPUTS[name].length];
+            if (typeof timeout !== 'number') return badTimeout(name);
+            const params = {};
+            INPUTS[name].forEach(function (n, i) { params[n] = a[i]; });
+            calls.push(name + ' ' + JSON.stringify(params));
+            return Promise.resolve(REPLIES[name]);
+        };
+    });
+    return p;
+}
+async function routeThrough(label, cmd, obs, calls) {
     const audio = createCarAudio({ dataDir: tempDir(), commandControl: cmd, routingObserver: obs, log: log });
     const id = await audio.acquire();
-    assert.strictEqual(id, 7, 'the route connects through an SDK-shaped proxy (args, timeoutMs)');
-    assert.deepStrictEqual(calls, ['getListMainConnections', 'hookSourceAvailablityStatusChange', 'connect']);
+    assert.strictEqual(id, 7, label + ': the route connects');
+    assert.deepStrictEqual(calls.map(function (c) { return c.split(' ')[0]; }), ROUTE_CALLS, label + ': calls in order');
+    assert.ok(calls.indexOf('connect {"sourceID":287,"sinkID":1024}') >= 0, label + ': connect 287 -> 1024: ' + calls.join(' | '));
     await audio.release();
-    assert.deepStrictEqual(calls.slice(3), ['disconnect', 'hookSourceAvailablityStatusChange']);
+    assert.ok(calls.indexOf('disconnect {"mainConnectionID":7}') >= 0, label + ': disconnects its own id');
+    return audio;
+}
+
+async function testSdkProxyForms() {
+    const cmdNames = ['getListMainConnections', 'connect', 'disconnect'];
+    const obsNames = ['hookSourceAvailablityStatusChange'];
+    let calls = [];
+    /* a typed proxy over the native one (the call RNZ Cast made on the car); its own methods would fail */
+    const cmdT = positionalProxy([], cmdNames); cmdT.getListMainConnections = function () { return badTimeout('x'); };
+    cmdT._someIpProxy = { callMethod: nativeCall(calls) };
+    const obsT = { _someIpProxy: { callMethod: nativeCall(calls) }, hookSourceAvailablityStatusChange: function () { return badTimeout('y'); } };
+    const a = await routeThrough('raw', cmdT, obsT, calls);
+    assert.ok(/call=raw/.test(a.describe()), a.describe());
+
+    calls = [];
+    await routeThrough('positional', positionalProxy(calls, cmdNames), positionalProxy(calls, obsNames), calls);
+
+    calls = [];
+    const b = await routeThrough('struct', structProxy(calls, cmdNames), structProxy(calls, obsNames), calls);
+    assert.ok(/call=struct/.test(b.describe()), b.describe());
 }
 
 (async function () {
@@ -80,8 +136,8 @@ async function testSdkProxySignature() {
     console.log('PASS  car_audio concurrent acquire notifies every caller');
     await testAudioManagerCallTimeout();
     console.log('PASS  car_audio SOME/IP timeout resolves unavailable route');
-    await testSdkProxySignature();
-    console.log('PASS  car_audio calls oap-sdk proxies as method(args, timeoutMs)');
+    await testSdkProxyForms();
+    console.log('PASS  car_audio connects through raw, positional and struct oap-sdk proxy forms');
 })().catch(function (err) {
     console.error(err && err.stack || err);
     process.exitCode = 1;

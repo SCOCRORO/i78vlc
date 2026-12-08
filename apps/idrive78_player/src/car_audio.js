@@ -39,9 +39,85 @@ function isOk(reply) {
     return true;
 }
 
+/* The methods' inputs in the catalog's order (unit catalog, docs/bmw-mgu-research/15): a typed proxy method may take
+ * them one by one, then the timeout. */
+const INPUTS = {
+    getListMainConnections: [],
+    connect: ['sourceID', 'sinkID'],
+    disconnect: ['mainConnectionID'],
+    hookSourceAvailablityStatusChange: ['sourceID', 'availability'],
+};
+
+/** The native SOME/IP proxy under an oap-sdk typed proxy: callMethod(name, struct, timeoutMs), the call RNZ Cast
+ *  made on the car when the route worked. */
+function rawProxy(proxy) {
+    if (!proxy) return null;
+    if (typeof proxy.callMethod === 'function') return proxy;
+    const keys = ['_someIpProxy', 'someIpProxy', '_proxy', 'proxy', '_nativeProxy'];
+    for (let i = 0; i < keys.length; i++) {
+        const p = proxy[keys[i]];
+        if (p && typeof p.callMethod === 'function') return p;
+    }
+    return null;
+}
+
+/* Which call form worked, per proxy and method: 'raw', 'positional' or 'struct'. Learned on the first call of each
+ * method: a form one method accepts says nothing about another's (a lone timeout may pass for an empty struct). */
+const callStyle = typeof WeakMap === 'function' ? new WeakMap() : null;
+let lastStyle = '';
+
+function callOnce(proxy, method, arg, timeoutMs, style) {
+    if (style === 'raw') {
+        const raw = rawProxy(proxy);
+        return raw.callMethod(method, arg || {}, timeoutMs);
+    }
+    if (style === 'positional') {
+        const names = INPUTS[method] || [];
+        const args = names.map(function (n) { return arg ? arg[n] : undefined; });
+        args.push(timeoutMs);
+        return proxy[method].apply(proxy, args);
+    }
+    return proxy[method](arg || {}, timeoutMs);
+}
+
+function isArgError(e) {
+    return /invalid timeout|argument|expected|must be|is not a|cannot read/i.test(String(e && e.message ? e.message : e));
+}
+
+function callProxy(proxy, method, arg, timeoutMs) {
+    const learned = callStyle ? (callStyle.get(proxy) || {}) : {};
+    const known = learned[method];
+    const styles = known ? [known] : [];
+    if (!known) {
+        if (rawProxy(proxy)) styles.push('raw');
+        if (typeof proxy[method] === 'function') styles.push('positional', 'struct');
+    }
+    if (!styles.length) return Promise.reject(new Error('missing method ' + method));
+    let i = 0;
+    const next = function (prevErr) {
+        if (i >= styles.length) return Promise.reject(prevErr);
+        const style = styles[i++];
+        let p;
+        try { p = Promise.resolve(callOnce(proxy, method, arg, timeoutMs, style)); }
+        catch (e) { p = Promise.reject(e); }
+        return p.then(function (res) {
+            if (callStyle) { learned[method] = style; callStyle.set(proxy, learned); }
+            lastStyle = style;
+            return res;
+        }, function (e) {
+            /* Only a call the proxy refused for its arguments is tried in the next form; an AudioManager error or
+             * a timeout is the answer. */
+            if (i < styles.length && isArgError(e)) return next(e);
+            throw e;
+        });
+    };
+    return next(null);
+}
+
 function invoke(proxy, method, arg, timeoutMs) {
+    timeoutMs = timeoutMs || DEFAULT_CALL_TIMEOUT_MS;
     return new Promise(function (resolve, reject) {
-        if (!proxy || typeof proxy[method] !== 'function') {
+        if (!proxy || (typeof proxy[method] !== 'function' && !rawProxy(proxy))) {
             reject(new Error('missing method ' + method));
             return;
         }
@@ -57,10 +133,7 @@ function invoke(proxy, method, arg, timeoutMs) {
             finish(new Error(method + ' timed out after ' + timeoutMs + ' ms'));
         }, timeoutMs || DEFAULT_CALL_TIMEOUT_MS);
         try {
-            /* oap-sdk typed proxies: method(args, timeoutMs) -> Promise. The second argument is the SOME/IP call
-             * timeout and must be a number: a callback there fails every call with "Invalid timeout". */
-            Promise.resolve(proxy[method](arg, timeoutMs || DEFAULT_CALL_TIMEOUT_MS))
-                .then(function (res) { finish(null, res); }, finish);
+            callProxy(proxy, method, arg, timeoutMs).then(function (res) { finish(null, res); }, finish);
         } catch (e) {
             finish(e);
         }
@@ -216,6 +289,15 @@ function createCarAudio(opts) {
         acquire: acquire,
         release: release,
         isConnected: function () { return activeConnId !== null; },
+        /* For the LOG panel: how the AudioManager proxies can be called, and the form that worked. */
+        describe: function () {
+            const d = function (p, m) {
+                if (!p) return 'none';
+                return (rawProxy(p) ? 'raw' : 'noraw') + '/' + (typeof p[m] === 'function' ? 'typed(' + p[m].length + ')' : 'notyped');
+            };
+            return 'cmd=' + d(cmdProxy, 'connect') + ' obs=' + d(obsProxy, 'hookSourceAvailablityStatusChange') +
+                (lastStyle ? ' call=' + lastStyle : '');
+        },
         connectionId: function () { return activeConnId; },
     };
 }

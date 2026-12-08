@@ -88,15 +88,22 @@ mkdirp(OUT_DIR);
 /* 3. CarAudio SOME/IP Promise-based proxy routing tests */
 (function testCarAudio() {
     const calls = [];
+    /* struct-form typed proxy: method(args, timeoutMs); anything else is refused as the native binding does */
+    const struct = function (fn) {
+        return function (arg, timeout) {
+            if (!arg || typeof arg !== 'object' || typeof timeout !== 'number') return Promise.reject(new Error('Invalid argument'));
+            return fn(arg);
+        };
+    };
     const ca = createCarAudio({
         dataDir: OUT_DIR,
         commandControl: {
-            getListMainConnections: function () { calls.push('list'); return Promise.resolve({ listConnections: [] }); },
-            connect: function (arg) { calls.push('connect:' + arg.sourceID + '>' + arg.sinkID); return Promise.resolve({ mainConnectionID: 42, amError: 'E_OK' }); },
-            disconnect: function (arg) { calls.push('disconnect:' + arg.mainConnectionID); return Promise.resolve({ amError: 'E_OK' }); },
+            getListMainConnections: struct(function () { calls.push('list'); return Promise.resolve({ listConnections: [] }); }),
+            connect: struct(function (arg) { calls.push('connect:' + arg.sourceID + '>' + arg.sinkID); return Promise.resolve({ mainConnectionID: 42, amError: 'E_OK' }); }),
+            disconnect: struct(function (arg) { calls.push('disconnect:' + arg.mainConnectionID); return Promise.resolve({ amError: 'E_OK' }); }),
         },
         routingObserver: {
-            hookSourceAvailablityStatusChange: function (arg) { calls.push('avail:' + arg.availability.availability); return Promise.resolve(); },
+            hookSourceAvailablityStatusChange: struct(function (arg) { calls.push('avail:' + arg.availability.availability); return Promise.resolve(); }),
         },
     });
     ca.acquire(function (err, id) {

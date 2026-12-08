@@ -345,7 +345,7 @@ function drawDebugPanel(rec, state, boxW, boxH, sc, drawTextTop, theme) {
     const x = p.x, y = p.y, w = p.w, h = p.h;
     rec.roundRect(x, y, w, h, px(14), '#080C12EE');
     rec.strokeRoundRect(x, y, w, h, px(14), 2, theme.blue);
-    drawTextTop('DIAGNOSTIC LOG  |  ' + (state.hmi || 'MGU'), x + px(22), y + px(16), px(24), theme.blue, 'bold');
+    drawTextTop('DIAGNOSTIC LOG  |  ' + (state.hmi || 'MGU') + (state.appVersion ? '  |  v' + state.appVersion : ''), x + px(22), y + px(16), px(24), theme.blue, 'bold');
     const lines = (state.debugLogs || []).slice(-7);
     if (!lines.length) lines.push('Waiting for lifecycle events...');
     for (let i = 0; i < lines.length; i++) {
