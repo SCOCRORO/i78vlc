@@ -1,5 +1,5 @@
 [Unit]
-Description=iDrive 7/8 Universal Video Player Daemon
+Description=SCOC Video engine daemon
 After=local-fs.target
 
 [Service]

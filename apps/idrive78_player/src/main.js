@@ -1,6 +1,6 @@
 'use strict';
 /**
- * main.js - OAP OnlineApp entrypoint for iDrive 8 & iDrive 7 (MGU21) Video Player.
+ * main.js - OAP OnlineApp entrypoint for iDrive 8 & iDrive 7 (MGU21) SCOC Video.
  * Node 8.16.2 compatible. Supports real OAP runtime (online-host.js + someipBuilders)
  * and headless/emulator testing via startApp(deps).
  */
@@ -14,7 +14,7 @@ const { createSafetyGuard } = require('./safety.js');
 const ui = require('./ui.js');
 
 /* Shown in the LOG panel, so a photo of it says which build runs. Bumped with the package version. */
-const APP_VERSION = '0.1.15';
+const APP_VERSION = '0.2.0';
 const CTL_SOCK = process.env.IDRIVE78_CTL_SOCK || '/run/idrive78-player/ctl.sock';
 const VIDEO_ID = 1;
 const FRAME_FILE = process.env.IDRIVE78_FRAME_FILE || '/dev/shm/mgu-video-idrive78';
@@ -67,11 +67,10 @@ function startApp(deps) {
     let positions = {};
     try { positions = JSON.parse(fs.readFileSync(posFile, 'utf8')); } catch (_) {}
 
-    let savedCfg = { vim: true, even: true, gainDb: 9, aspect: 'fit', volume: 1 };
+    let savedCfg = { even: true, gainDb: 9, aspect: 'fit', volume: 1 };
     try {
         const j = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
         if (j && typeof j === 'object') {
-            if (typeof j.vim === 'boolean') savedCfg.vim = j.vim;
             if (typeof j.even === 'boolean') savedCfg.even = j.even;
             if (typeof j.gainDb === 'number') savedCfg.gainDb = j.gainDb;
             if (typeof j.aspect === 'string') savedCfg.aspect = j.aspect;
@@ -82,7 +81,6 @@ function startApp(deps) {
     function saveSettings() {
         try {
             fs.writeFileSync(cfgFile, JSON.stringify({
-                vim: state.vim,
                 even: state.even,
                 gainDb: state.gainDb,
                 aspect: state.aspect,
@@ -112,7 +110,6 @@ function startApp(deps) {
         focusIdx: 0,
         playing: false,
         paused: false,
-        vim: savedCfg.vim,
         videoAllowed: true,
         osdVisible: true,
         title: '',
@@ -420,7 +417,6 @@ function startApp(deps) {
     }
 
     const safety = createSafetyGuard({
-        vim: state.vim,
         onPolicyChange: function (allowed) {
             state.videoAllowed = allowed;
             if (state.playing) {
@@ -591,11 +587,6 @@ function startApp(deps) {
             state.gainDb = state.even ? 9 : 0;
             sendCtl({ op: 'even', on: state.even });
             sendCtl({ op: 'gain', db: state.gainDb });
-            saveSettings();
-            if (state.screen === 'player') pokeOsd(); else redraw();
-        } else if (act.type === 'toggle_vim') {
-            state.vim = !state.vim;
-            safety.setVim(state.vim);
             saveSettings();
             if (state.screen === 'player') pokeOsd(); else redraw();
         } else if (act.type === 'toggle_debug') {
@@ -1046,33 +1037,7 @@ function bootOap() {
         log: function (s) { log.info(s); },
         onReady: function () {
             inst = startApp({ log: log });
-            someipBuilders.buildAndInitTypedProxy('de.bmw.infotainment.vehicle.Vehicle2', '1', 10000)
-                .then(function (vp) {
-                    const field = vp.statusCarSpeed2;
-                    let seen = false;
-                    let lastAt = 0;
-                    const onSpeed = function (v) {
-                        lastAt = Date.now();
-                        const kmh = (v && typeof v === 'object') ? (v.speed !== undefined ? v.speed : v.value) : v;
-                        /* the struct's shape is not documented: the first value goes to the LOG */
-                        if (!seen && inst) { seen = true; inst.diag('speed first value ' + JSON.stringify(v) + ' -> ' + String(kmh)); }
-                        if (inst) inst.safety.updateSpeed(kmh);
-                    };
-                    /* A field may notify only on change: a car standing still would then look stale (> 5 s =
-                     * moving) and, with VIM off, lose the video while parked. Read it when no notification came. */
-                    if (typeof field.getValue === 'function') {
-                        const poll = setInterval(function () {
-                            if (Date.now() - lastAt < 2000) return;
-                            Promise.resolve().then(function () { return field.getValue(); }).then(onSpeed, function () {});
-                        }, 2000);
-                        if (poll.unref) poll.unref();
-                    }
-                    return field.subscribe(onSpeed);
-                })
-                .catch(function (e) {
-                    log.warn('Vehicle2 unavailable: ' + e);
-                    if (inst) inst.diag('Vehicle2 (speed) unavailable: ' + e, 'warn');
-                });
+            /* No vehicle signals: video plays parked or driving (no Video-in-Motion switch, no speed read). */
 
             Promise.all([
                 someipBuilders.buildAndInitTypedProxy('org.genivi.am.commandinterface.CommandControl', '1', 10000),

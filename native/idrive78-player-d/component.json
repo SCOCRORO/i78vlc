@@ -1,8 +1,8 @@
 {
   "id": "idrive78-player-d",
   "kind": "tool",
-  "version": "0.1.4",
-  "title": "iDrive 7/8 Video Player Engine",
+  "version": "0.1.5",
+  "title": "SCOC Video Engine",
   "description": "Native FFmpeg/MSDK decoder, SmartX CarLife audio and read-only USB scanner.",
   "mguHmi": ["ID7", "ID8"],
   "requires": {

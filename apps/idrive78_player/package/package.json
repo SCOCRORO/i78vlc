@@ -1,7 +1,7 @@
 {
   "name": "idrive78_player",
-  "version": "0.1.15",
-  "description": "Universal USB & network video player for BMW iDrive 8 and iDrive 7",
+  "version": "0.2.0",
+  "description": "SCOC Video: USB video player for BMW iDrive 8 and iDrive 7",
   "private": false,
   "main": "javascript/runner.js",
   "oapAppSettings": {

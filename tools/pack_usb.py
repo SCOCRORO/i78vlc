@@ -152,7 +152,7 @@ def main():
     app_entry = pack_app()
     catalog = {
         'schema': 2,
-        'name': 'iDrive 7/8 Video Player',
+        'name': 'SCOC Video',
         'components': [tool_entry, app_entry],
     }
     cat_path = os.path.join(OUT_DIR, 'catalog.json')

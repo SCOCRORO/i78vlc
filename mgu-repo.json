@@ -5,7 +5,7 @@
       "id": "idrive78_player",
       "kind": "app",
       "path": "apps/idrive78_player",
-      "title": "iDrive 7/8 Video Player",
+      "title": "SCOC Video",
       "description": "Universal USB, Wi-Fi and network video player (VLC-style) with hardware decoding, subtitles and native car audio.",
       "mguHmi": ["ID7", "ID8"],
       "mguLocalOnly": true
@@ -14,7 +14,7 @@
       "id": "idrive78-player-d",
       "kind": "tool",
       "path": "native/idrive78-player-d",
-      "title": "iDrive 7/8 Video Player Engine",
+      "title": "SCOC Video Engine",
       "description": "Native FFmpeg/MSDK video & SmartX ALSA audio engine, USB scanner and companion receiver.",
       "mguHmi": ["ID7", "ID8"]
     }

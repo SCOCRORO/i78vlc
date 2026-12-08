@@ -54,7 +54,6 @@
     },
     "de.bmw.infotainment.certification.Certification": "*",
     "de.bmw.infotainment.vehicle.Vehicle": "*",
-    "de.bmw.infotainment.vehicle.Vehicle2": "*",
     "de.bmw.infotainment.controlelements.FrontCCU": {
       "instances": ["1"],
       "attributes": { "statusRotaryEncoderState": "rs" }

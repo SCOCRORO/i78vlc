@@ -55,34 +55,24 @@ mkdirp(OUT_DIR);
     console.log('PASS  usb_scanner (exFAT /proc/mounts, mkv/wmv/ts, natural sort, .srt matching)');
 })();
 
-/* 2. Safety Guard + Video-in-Motion (VIM) tests */
+/* 2. Screen guard: video whatever the speed (no VIM, no speed read); hidden stops it, shown brings it back */
 (function testSafetyGuard() {
-    let fakeNow = 10000;
     let lastAllowed = true;
     let exited = 0;
     const g = createSafetyGuard({
-        vim: true,
-        now: function () { return fakeNow; },
         onPolicyChange: function (allowed) { lastAllowed = allowed; },
         onExit: function () { exited++; },
     });
-    g.updateSpeed(80.0);
-    assert.strictEqual(g.isVideoAllowed(), true); /* VIM ON keeps video at 80 km/h */
-    g.setVim(false);
-    assert.strictEqual(g.isVideoAllowed(), false); /* VIM OFF switches to Podcast mode at 80 km/h */
-    assert.strictEqual(lastAllowed, false);
-    g.updateSpeed(3.0);
     assert.strictEqual(g.isVideoAllowed(), true);
-    fakeNow += 6000; /* stale > 5000 ms */
-    g.evaluate();
-    assert.strictEqual(g.isVideoAllowed(), false);
-    g.setVim(true);
-    assert.strictEqual(g.isVideoAllowed(), true);
+    assert.strictEqual(typeof g.updateSpeed, 'undefined', 'no speed input any more');
     g.setVisible(false);
     assert.strictEqual(g.isVideoAllowed(), false);
+    assert.strictEqual(lastAllowed, false);
     assert.strictEqual(exited, 1);
+    g.setVisible(true);
+    assert.strictEqual(g.isVideoAllowed(), true);
     g.stop();
-    console.log('PASS  safety (VIM ON at 80 km/h, VIM OFF Podcast >3 km/h, stale >5s, hidden exit)');
+    console.log('PASS  screen guard (video always while shown, stops when hidden)');
 })();
 
 /* 3. CarAudio SOME/IP Promise-based proxy routing tests */
@@ -239,7 +229,7 @@ mkdirp(OUT_DIR);
     sizes.forEach(function (s) {
         const sc = s.w >= 2400 ? 1 : s.w / 1920;
         const browser = ui.renderFrame({
-            screen: 'browser', hmi: s.hmi, files: [], mountsCount: 2, page: 0, vim: true, even: true, gainDb: 9,
+            screen: 'browser', hmi: s.hmi, files: [], mountsCount: 2, page: 0, even: true, gainDb: 9,
         }, s.w, s.h);
         const dbg = browser.items.filter(function (i) { return i.id === 'debug'; })[0];
         const refresh = browser.items.filter(function (i) { return i.id === 'refresh'; })[0];
