@@ -133,6 +133,7 @@ function startApp(deps) {
     let playStartTimer = null;
     let playAttemptSeq = 0;
     let screenVisible = true;
+    let closedByHmi = false;
     let gpuBox = { x: 0, y: 76, w: boxW, h: boxH };
 
     const carAudio = deps.carAudio || createCarAudio({
@@ -576,7 +577,13 @@ function startApp(deps) {
     });
 
     gpu.on('closed', function () {
+        /* mgu-render hides a layer app whose surface the HMI closed (a touch outside the app's claims) and keeps
+         * it off until the app sends SHOW again. The app is off screen now, so say so; the next onShown (tile,
+         * changeVisibility true) forces the layer back. */
         diag('renderer CLOSED app surface', 'warn');
+        closedByHmi = true;
+        screenVisible = false;
+        safety.setVisible(false);
         if (state.playing) stopPlayback();
     });
 
@@ -584,6 +591,13 @@ function startApp(deps) {
         if (!ev) return;
         diag('renderer state mode=' + String(ev.mode) +
             ' onScreen=' + String(!!ev.onScreen) + ' front=' + String(!!ev.front));
+        /* In front but not on screen while we believe we are visible: mgu-render hid the layer (an app silent
+         * for 3 s is taken for hung) and only SHOW puts it back. Not after an HMI touch closed us: then the HMI
+         * is in control and the next onShown brings the layer back. */
+        if (ev.front && !ev.onScreen && screenVisible && !closedByHmi && gpu.ready) {
+            gpu.show(true, true);
+            if (typeof gpu.alive === 'function') gpu.alive();
+        }
     });
 
     gpu.on('renderer-error', function (message) {
@@ -616,10 +630,15 @@ function startApp(deps) {
             safety.setVisible(screenVisible);
             if (!gpu.ready) return;
             if (screenVisible) {
+                /* Every entry into the app re-shows the layer: mgu-render keeps a layer app off after the HMI
+                 * closed it (SHOW is what brings it back) and hides one that was silent, so SHOW must go out even
+                 * when the client believes the layer is already shown. */
+                closedByHmi = false;
+                gpu.show(true, true);
                 gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
                 gpu.grab(true);
-                gpu.show(true);
                 redraw();
+                if (typeof gpu.alive === 'function') gpu.alive();
             } else {
                 gpu.show(false);
                 gpu.claim([]);
@@ -651,6 +670,20 @@ function bootOap() {
         info: function (s) { logger.info(String(s)); },
         warn: function (s) { logger.warn(String(s)); },
     };
+
+    /* Node takes the whole process down on a throw in a socket or timer callback; the OAP manager then shows the
+     * app's own empty HMI page and every tap on the tile looks dead until it restarts the app. Keep the screen
+     * alive and leave the reason where the next start can report it. */
+    const noteCrash = function (what, e) {
+        const text = what + ': ' + String((e && e.stack) || e);
+        log.warn(text);
+        try {
+            fs.appendFileSync('/dev/shm/idrive78-player.err',
+                new Date().toISOString() + ' ' + text + '\n');
+        } catch (_) {}
+    };
+    process.on('uncaughtException', function (e) { noteCrash('uncaught', e); });
+    process.on('unhandledRejection', function (e) { noteCrash('unhandled rejection', e); });
 
     let inst = null;
     createHost({

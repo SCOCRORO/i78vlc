@@ -301,9 +301,11 @@ class RenderClient extends EventEmitter {
         b.writeFloatLE(p.scale || 1, 16); b.writeFloatLE(p.ox || 0, 20); b.writeFloatLE(p.oy || 0, 24);
         this._write(msg(M.PLACE, b));
     }
-    show(on) {
+    /** SHOW on/off. force: send it even when the client believes the layer is already shown (the renderer hid it
+     *  itself: a touch outside the app's claims closes a layer app until the app says SHOW again). */
+    show(on, force) {
         on = !!on;
-        if (on === this.visible) return;
+        if (on === this.visible && !force) return;
         this.visible = on;
         if (this.ready && this.native) this._write(u32msg(M.SHOW, [on ? 1 : 0]));
     }

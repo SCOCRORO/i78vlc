@@ -26,7 +26,7 @@
  *     started with is opened.
  * 'entryPointExecute' (tile tap while running): visible, openEntryState(uuid).
  * Visible / hidden (the Store's _setVisible): visible on a foreground start, every entryPointExecute, a host state
- * shown and an applicationStackChanged with ROOT_APP; hidden on changeVisibility false and on an
+ * shown, an applicationStackChanged with ROOT_APP and changeVisibility true; hidden on changeVisibility false and on an
  * applicationStackChanged without ROOT_APP once the app was on screen. Each change is reported to the SDK
  * (registerActive + registerHmiVisible / unregisterHmiVisible + registerInactive; iDrive 7 only, see _setVisible);
  * hidden calls onHidden.
@@ -59,7 +59,11 @@ class Host extends OnlineApp {
         this.on('entryPointExecute', (uuid) => this._onEntryPointExecute(uuid));
         this.on('changeVisibility', (data) => {
             this._say(`host: changeVisibility visible=${String(data && data.visible)}`);
-            if (data && data.visible === false) this._setVisible(false);
+            /* visible=true is the manager saying the app is on screen again. It must reach onShown even when the
+             * host never saw the hide (iDrive 7 does not always send changeVisibility false), otherwise the layer
+             * stays off screen and a tap on the tile looks like it does nothing. */
+            if (data && data.visible === true) this._shown(true);
+            else if (data && data.visible === false) this._setVisible(false);
         });
         this.on('shutdown', (reason) => this._handleShutdown(reason));
         this.on('error', (e) => this._say(`host: OnlineApp error: ${errText(e)}`));
@@ -160,30 +164,34 @@ class Host extends OnlineApp {
         if (this._shutdownPromise || !uuid) return Promise.resolve();
         return this._prepareScreen()
             .then(() => {
-                this._shown();
+                /* Every tap on the tile re-shows the screen: the app's layer may have been closed by the HMI
+                 * meanwhile while the host still considers itself visible. */
+                this._shown(true);
                 return this.rhmiApplication.openEntryState(uuid);
             })
             .catch((e) => this._say(`host: openEntryState failed: ${errText(e)}`));
     }
 
-    _shown() {
+    _shown(force) {
         this._sawForeground = true;
-        this._setVisible(true);
+        this._setVisible(true, force);
     }
 
     /* The Store's _setVisible: iDrive 7's OnlineApp has _initialized + _appStatusService (iDrive 8's: isInitialized +
-     * appStatusService, so nothing is reported there - the Store's behaviour, proven on both). */
-    _setVisible(visible) {
-        if (this._shutdownPromise || this._visible === visible) return;
+     * appStatusService, so nothing is reported there - the Store's behaviour, proven on both). force: onShown runs
+     * even when the host already believed it was visible (a re-shown screen must redraw its layer). */
+    _setVisible(visible, force) {
+        if (this._shutdownPromise || (!force && this._visible === visible)) return;
+        const changed = this._visible !== visible;
         this._visible = visible;
         this._say(`host: screen ${visible ? 'visible' : 'hidden'}`);
-        if (visible && this._opts.onShown) {
+        if (visible && (changed || force) && this._opts.onShown) {
             Promise.resolve().then(this._opts.onShown).catch((e) => this._say(`host: onShown failed: ${errText(e)}`));
         }
-        if (!visible && this._opts.onHidden) {
+        if (!visible && changed && this._opts.onHidden) {
             Promise.resolve().then(this._opts.onHidden).catch((e) => this._say(`host: onHidden failed: ${errText(e)}`));
         }
-        if (!this._initialized || !this._appStatusService) return;
+        if (!changed || !this._initialized || !this._appStatusService) return;
         const reports = visible ?
             [this.registerActive(), this.registerHmiVisible()] :
             [this.unregisterHmiVisible(), this.registerInactive()];

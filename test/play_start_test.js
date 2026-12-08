@@ -19,6 +19,8 @@ function FakeGpu() {
     this.opts = { file: true };
     this.frames = 0;
     this.videos = [];
+    this.shows = [];
+    this.visible = false;
 }
 FakeGpu.prototype.on = EventEmitter.prototype.on;
 FakeGpu.prototype.removeListener = EventEmitter.prototype.removeListener;
@@ -27,6 +29,15 @@ FakeGpu.prototype = Object.create(EventEmitter.prototype);
 FakeGpu.prototype.constructor = FakeGpu;
 FakeGpu.prototype.frame = function () { this.frames++; return true; };
 FakeGpu.prototype.video = function (id, file) { this.videos.push([id, file]); };
+FakeGpu.prototype.mode = function (m) { if (m === undefined) return 'layer'; return m; };
+FakeGpu.prototype.place = function (pl) { this.placement = pl; };
+FakeGpu.prototype.claim = function () {};
+FakeGpu.prototype.grab = function () {};
+FakeGpu.prototype.alive = function () { this.alives = (this.alives || 0) + 1; };
+FakeGpu.prototype.show = function (on, force) {
+    this.visible = !!on;
+    this.shows.push([!!on, !!force]);
+};
 FakeGpu.prototype.close = function () {};
 
 function FakeSocket() {
@@ -139,6 +150,30 @@ async function testVideoRegistrationWaitsForEngineFrame() {
     try { fs.unlinkSync(FRAME_FILE); } catch (_) {}
 }
 
+async function testRendererCloseIsShownAgainOnEntry() {
+    const audio = {
+        acquire: function (cb) { cb(null, 5); return Promise.resolve(5); },
+        release: function () {},
+        isConnected: function () { return true; },
+    };
+    const env = makeApp(audio, 20);
+    env.gpu.emit('ready', { w: 1796, h: 632 }, {
+        modes: ['layer'], appArea: { x: 0, y: 76, w: 1796, h: 632 }, video: true, videoNv12: false,
+    });
+    await delay(5);
+    env.app.setScreenVisible(true);
+    assert.deepStrictEqual(env.gpu.shows[env.gpu.shows.length - 1], [true, true],
+        'entering the app forces SHOW: the renderer keeps a layer off until it gets SHOW');
+    /* mgu-render's touch_outside: the HMI was touched, the layer app is hidden and only SHOW brings it back */
+    env.gpu.emit('closed');
+    assert.strictEqual(env.app.state.playing, false);
+    env.app.setScreenVisible(true);
+    assert.deepStrictEqual(env.gpu.shows[env.gpu.shows.length - 1], [true, true],
+        'the next entry re-shows the layer even when the client already thinks it is shown');
+    assert.ok(env.gpu.frames > 0, 'the re-shown layer redraws its frame');
+    env.app.shutdown();
+}
+
 (async function () {
     await testVideoStartsWhenAudioRouteStalls();
     console.log('PASS  playback starts on timeout and UI leaves file browser immediately');
@@ -146,6 +181,8 @@ async function testVideoRegistrationWaitsForEngineFrame() {
     console.log('PASS  playback starts once when AudioManager succeeds');
     await testVideoRegistrationWaitsForEngineFrame();
     console.log('PASS  video registration waits for the engine frame file (mgu-render opens eagerly)');
+    await testRendererCloseIsShownAgainOnEntry();
+    console.log('PASS  a layer closed by the HMI shows again on the next entry');
     await testStopCancelsPendingPlay();
     console.log('PASS  Stop cancels pending start and releases late audio route');
 })().catch(function (err) {
