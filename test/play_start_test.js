@@ -286,6 +286,41 @@ async function testClosedLayerComesBackWhileInFront() {
 
 /* The code pass: engine crash and daemon loss leave the player, pages stop at the last one, a closed LOG panel and
  * an unchanged second cost no frame, and the text is drawn with the family asked for. */
+/* Full screen: while a film plays the layer covers the whole display (the HMI's status bar too), back in the list
+ * it is the app area again; the choice is kept for the next start. */
+async function testFullscreen() {
+    const audio = { acquire: function (cb) { cb(null, 1); return Promise.resolve(1); }, release: function () {}, isConnected: function () { return true; } };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'i78-full-'));
+    const start = function () {
+        const gpu = new FakeGpu();
+        const app = startApp({ gpu: gpu, ctlSock: new FakeSocket(), carAudio: audio, dataDir: dir, skipConnect: true, audioRouteWaitMs: 5 });
+        gpu.emit('ready', { w: 1920, h: 720 }, { modes: ['layer'], appArea: { x: 124, y: 88, w: 1796, h: 632 }, video: true });
+        return { app: app, gpu: gpu };
+    };
+    let env = start();
+    assert.deepStrictEqual([env.gpu.placement.x, env.gpu.placement.w, env.gpu.placement.h], [124, 1796, 632]);
+    env.app.playFile(file());
+    await delay(20);
+    const btn = function () { return env.app.state; };
+    env.app.runAction({ type: 'toggle_fullscreen' });
+    assert.strictEqual(btn().fullscreen, true);
+    assert.deepStrictEqual([env.gpu.placement.x, env.gpu.placement.y, env.gpu.placement.w, env.gpu.placement.h], [0, 0, 1920, 720],
+        'full screen: the layer covers the whole display');
+    env.app.runAction({ type: 'back' });
+    assert.deepStrictEqual([env.gpu.placement.x, env.gpu.placement.w, env.gpu.placement.h], [124, 1796, 632],
+        'the list stays in the app area');
+    env.app.shutdown();
+
+    /* kept: the next start plays full screen straight away */
+    env = start();
+    env.app.playFile(file());
+    await delay(20);
+    assert.strictEqual(env.gpu.placement.w, 1920, 'full screen remembered');
+    env.app.runAction({ type: 'toggle_fullscreen' });
+    assert.strictEqual(env.gpu.placement.w, 1796, 'off again: back to the app area while playing');
+    env.app.shutdown();
+}
+
 async function testCodePassFixes() {
     const audio = { acquire: function (cb) { cb(null, 1); return Promise.resolve(1); }, release: function () {}, isConnected: function () { return true; } };
     const env = makeApp(audio, 5);
@@ -375,6 +410,8 @@ async function testCodePassFixes() {
     await testClosedLayerComesBackWhileInFront();
     console.log('PASS  a layer closed by the HMI back arrow comes back while the app is still in front');
     await testCodePassFixes();
+    await testFullscreen();
+    console.log('PASS  full screen: whole display while playing, app area for the list, remembered');
     console.log('PASS  code pass: crash/daemon loss, page bound, frames only when needed, fonts');
 })().catch(function (err) {
     console.error(err && err.stack || err);

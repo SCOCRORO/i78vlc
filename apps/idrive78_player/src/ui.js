@@ -278,6 +278,7 @@ function renderFrame(state, boxW, boxH) {
             { id: 'vol_up', label: 'Vol +', act: { type: 'vol_rel', step: 1 } },
             { id: 'audio', label: state.audioShort || 'Audio', act: { type: 'next_audio' } },
             { id: 'aspect', label: aspectLabel(state.aspect), act: { type: 'next_aspect' } },
+            { id: 'fullscreen', label: fullscreenIcon, act: { type: 'toggle_fullscreen' }, kind: state.fullscreen ? 'active' : '' },
             { id: 'dsp', label: state.even ? ('DSP +' + (state.gainDb || 0)) : 'DSP Off', act: { type: 'toggle_dsp' },
                 kind: state.even ? 'active' : '' },
         ];
@@ -289,6 +290,21 @@ function renderFrame(state, boxW, boxH) {
             const b = btns[i];
             button(b.id, sx + i * (bw + gap), by, bw, bh, b.label, b.act, b.kind);
         }
+    }
+
+    /** Four corners: pointing out (go full screen), or in while full screen is on (back to the app area). */
+    function fullscreenIcon(x, y, w, h) {
+        const s = px(30), cx = x + w / 2, cy = y + h / 2, arm = s * 0.36, t = Math.max(2, px(4));
+        const col = state.fullscreen ? THEME.cyan : THEME.text;
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(function (d) {
+            /* the corner's point: on the box's edge (out) or pulled to the middle (in) */
+            const inward = !!state.fullscreen;
+            const px0 = cx + d[0] * (inward ? s * 0.16 : s * 0.5), py0 = cy + d[1] * (inward ? s * 0.16 : s * 0.5);
+            const ax = inward ? d[0] : -d[0], ay = inward ? d[1] : -d[1];
+            const hx = ax > 0 ? px0 : px0 - arm, vy = ay > 0 ? py0 : py0 - arm;
+            rec.fillRect(hx, py0 - t / 2, arm, t, col);
+            rec.fillRect(px0 - t / 2, vy, t, arm, col);
+        });
     }
 
     function playPauseIcon(x, y, w, h) {

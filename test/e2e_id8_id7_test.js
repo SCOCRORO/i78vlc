@@ -291,6 +291,24 @@ const sampleFiles = [
     { name: 'TopGear_S10E01_Romania.avi', rel: 'Series/TopGear_S10E01_Romania.avi', mount: 'USB_4K', path: '/media/USB_4K/Series/TopGear_S10E01_Romania.avi', size: 734003200, ext: 'avi', subs: [{ lang: 'ro' }, { lang: 'en' }] },
 ];
 
+function fullscreenScene(title, pos, dur) {
+    return function (app) {
+        app.state.screen = 'player';
+        app.state.playing = true;
+        app.state.videoAllowed = true;
+        app.state.osdVisible = true;
+        app.state.fullscreen = true;
+        app.state.title = title;
+        app.state.vw = 640;
+        app.state.vh = 360;
+        app.state.hw = true;
+        app.state.nv12 = true;
+        app.state.pos = pos;
+        app.state.dur = dur;
+        app.state.focusIdx = 8;
+    };
+}
+
 Promise.resolve()
     .then(function () {
         return renderReplay(path.join(OUT_DIR, 'id8-browser.bin'), 2880, 764, function (app) {
@@ -346,6 +364,12 @@ Promise.resolve()
             app.state.audioShort = 'AAC';
             app.state.focusIdx = 3;
         });
+    })
+    .then(function () {
+        return renderReplay(path.join(OUT_DIR, 'id8-fullscreen.bin'), 2880, 960, fullscreenScene('BMW_G80_M3_Touring_4K.mkv', 124, 360));
+    })
+    .then(function () {
+        return renderReplay(path.join(OUT_DIR, 'id7-fullscreen.bin'), 1920, 720, fullscreenScene('Dashcam_TrackDay_Spa.mp4', 85, 420));
     })
     .then(function () {
         console.log('PASS  generated ID8 (2880x764) & ID7 (1796x632) mgu-render replay sessions');

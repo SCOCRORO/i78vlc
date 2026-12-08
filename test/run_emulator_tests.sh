@@ -39,7 +39,7 @@ docker run --rm --platform linux/amd64 \
         set -eu
         cp /snap.mgv /dev/shm/mgu-video-idrive78
         chmod 0644 /dev/shm/mgu-video-idrive78
-        for s in id8-browser id8-video-live id8-podcast id7-video-live; do
+        for s in id8-browser id8-video-live id8-podcast id7-video-live id8-fullscreen id7-fullscreen; do
             echo "  rendering $s..."
             build/host/mgu-render --replay "/out/${s}.bin" --out "/out/${s}.pam" >"/out/${s}.render.log" 2>&1
             if grep -qiE "ERROR|refus|invalid|mismatch" "/out/${s}.render.log"; then
@@ -85,6 +85,8 @@ expected = {
     'id8-video-live': (2880, 764),
     'id8-podcast': (2880, 764),
     'id7-video-live': (1796, 632),
+    'id8-fullscreen': (2880, 960),
+    'id7-fullscreen': (1920, 720),
 }
 
 for name, (ew, eh) in expected.items():

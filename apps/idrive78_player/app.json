@@ -2,7 +2,7 @@
   "id": "idrive78_player",
   "title": "SCOC Video",
   "description": "SCOC Video: USB video player for iDrive 7 and iDrive 8, hardware decoding, sound on the car speakers",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "vendor": "SCOC",
   "loggingId": "OAV1",
   "iconGlyph": "VP",

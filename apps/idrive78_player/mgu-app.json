@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "idrive78_player",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "title": "SCOC Video",
   "mguHmi": ["ID7", "ID8"],
   "mguLocalOnly": true,

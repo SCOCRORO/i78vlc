@@ -14,7 +14,7 @@ const { createSafetyGuard } = require('./safety.js');
 const ui = require('./ui.js');
 
 /* Shown in the LOG panel, so a photo of it says which build runs. Bumped with the package version. */
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.2.1';
 const CTL_SOCK = process.env.IDRIVE78_CTL_SOCK || '/run/idrive78-player/ctl.sock';
 const VIDEO_ID = 1;
 const FRAME_FILE = process.env.IDRIVE78_FRAME_FILE || '/dev/shm/mgu-video-idrive78';
@@ -67,7 +67,7 @@ function startApp(deps) {
     let positions = {};
     try { positions = JSON.parse(fs.readFileSync(posFile, 'utf8')); } catch (_) {}
 
-    let savedCfg = { even: true, gainDb: 9, aspect: 'fit', volume: 1 };
+    let savedCfg = { even: true, gainDb: 9, aspect: 'fit', volume: 1, fullscreen: false };
     try {
         const j = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
         if (j && typeof j === 'object') {
@@ -75,6 +75,7 @@ function startApp(deps) {
             if (typeof j.gainDb === 'number') savedCfg.gainDb = j.gainDb;
             if (typeof j.aspect === 'string') savedCfg.aspect = j.aspect;
             if (typeof j.volume === 'number') savedCfg.volume = Math.max(0, Math.min(1, j.volume));
+            if (typeof j.fullscreen === 'boolean') savedCfg.fullscreen = j.fullscreen;
         }
     } catch (_) {}
 
@@ -85,6 +86,7 @@ function startApp(deps) {
                 gainDb: state.gainDb,
                 aspect: state.aspect,
                 volume: state.volume,
+                fullscreen: state.fullscreen,
             }));
         } catch (_) {}
     }
@@ -123,6 +125,7 @@ function startApp(deps) {
         gainDb: savedCfg.gainDb,
         even: savedCfg.even,
         volume: savedCfg.volume,
+        fullscreen: savedCfg.fullscreen,
         audioTracks: [],
         audioIdx: -1,
         audioLabel: '',
@@ -191,6 +194,25 @@ function startApp(deps) {
     let reshowTimer = null;
     const RESHOW_AFTER_CLOSE_MS = typeof deps.reshowMs === 'number' ? deps.reshowMs : 700;
     let gpuBox = { x: 0, y: 76, w: boxW, h: boxH };
+    /* The whole display (READY), for the full-screen player: the layer then covers the HMI's status bar too. */
+    let screenSize = null;
+    let placedFull = null;      /* what the renderer was last told: true whole screen, false the app area */
+
+    /* Where the layer goes: the app area, or the whole screen while a film plays with full screen on. Touch claims
+     * and coordinates are the placement's, so only the box size changes for the UI. */
+    function applyPlacement() {
+        /* only once the renderer gave its area (X_READY): before that the caller placed the layer itself */
+        if (!gpu || !gpu.ready || !gpuBox || placedFull === null) return;
+        const full = !!(state.fullscreen && state.screen === 'player' && screenSize && screenSize.w > 0 && screenSize.h > 0);
+        if (full === placedFull) return;
+        placedFull = full;
+        const box = full ? { x: 0, y: 0, w: screenSize.w, h: screenSize.h } : gpuBox;
+        boxW = box.w;
+        boxH = box.h;
+        gpu.place({ x: box.x, y: box.y, w: box.w, h: box.h, scale: 1, ox: 0, oy: 0 });
+        if (screenVisible) gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
+        diag('layer ' + (full ? 'full screen ' : 'app area ') + boxW + 'x' + boxH);
+    }
 
     const carAudio = deps.carAudio || createCarAudio({
         commandControl: deps.commandControl,
@@ -260,6 +282,7 @@ function startApp(deps) {
 
     function redraw() {
         if (!gpu.ready) return;
+        applyPlacement();
         syncVideoRegistration();
         const r = ui.renderFrame(state, boxW, boxH);
         lastItems = r.items;
@@ -386,7 +409,7 @@ function startApp(deps) {
             op: 'play',
             source: currentFile.path,
             start: pos,
-            maxW: state.hmi === 'ID8' ? 1920 : 1796,
+            maxW: 1920,
             maxH: state.hmi === 'ID8' ? 1080 : 720,
             nv12: !!state.nv12,
             gainDb: state.gainDb,
@@ -497,7 +520,7 @@ function startApp(deps) {
                 op: 'play',
                 source: f.path,
                 start: startPos,
-                maxW: state.hmi === 'ID8' ? 1920 : 1796,
+                maxW: 1920,
                 maxH: state.hmi === 'ID8' ? 1080 : 720,
                 nv12: !!state.nv12,
                 gainDb: state.gainDb,
@@ -564,6 +587,11 @@ function startApp(deps) {
         } else if (act.type === 'next_aspect') {
             const modes = ['fit', 'fill', '16_9', '4_3'];
             state.aspect = modes[(modes.indexOf(state.aspect) + 1) % modes.length];
+            saveSettings();
+            pokeOsd();
+        } else if (act.type === 'toggle_fullscreen') {
+            state.fullscreen = !state.fullscreen;
+            state.focusId = 'fullscreen';
             saveSettings();
             pokeOsd();
         } else if (act.type === 'vol_rel') {
@@ -782,13 +810,16 @@ function startApp(deps) {
                 const box = info.appArea;
                 gpu.mode('layer');
                 gpuBox = box;
+                screenSize = screen && screen.w > 0 && screen.h > 0 ? { w: screen.w, h: screen.h } : null;
                 boxW = box.w;
                 boxH = box.h;
+                placedFull = false;
                 state.hmi = boxW >= 2400 ? 'ID8' : 'ID7';
                 state.nv12 = !!info.videoNv12;
                 diag('renderer ready ' + state.hmi + ' layer=' + boxW + 'x' + boxH +
                     ' video=' + (info.video ? 'yes' : 'no') + (state.nv12 ? ' nv12' : '') +
-                    ' ccu=' + (info.controller ? 'yes' : 'NO') + ' front=' + (info.frontGate ? 'yes' : 'NO'));
+                    ' ccu=' + (info.controller ? 'yes' : 'NO') + ' front=' + (info.frontGate ? 'yes' : 'NO') +
+                    (screenSize ? ' screen=' + screenSize.w + 'x' + screenSize.h : ''));
                 frontGate = !!info.frontGate;
                 gpu.place({ x: box.x, y: box.y, w: box.w, h: box.h, scale: 1, ox: 0, oy: 0 });
                 if (screenVisible) {
