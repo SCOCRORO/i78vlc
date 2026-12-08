@@ -869,11 +869,12 @@ bool PlayerEngine::tick() {
                          (dur_ <= 0.0 || pos_locked() < dur_ - 2.0);
 
     emitf("{\"ev\":\"tick\",\"pos\":%.2f,\"dur\":%.2f,\"buf\":%.2f,\"paused\":%s,\"video\":%s,"
-          "\"frames\":%llu,\"late\":%llu,\"adrop\":%llu,\"afull\":%llu,\"limited\":%llu,\"rebuf\":%d}",
+          "\"frames\":%llu,\"late\":%llu,\"adrop\":%llu,\"afull\":%llu,\"limited\":%llu,\"rebuf\":%d,"
+          "\"axrun\":%llu,\"afill\":%d,\"acomp\":%d}",
           pos_locked(), dur_, std::max(0.0, ahead),
           clock.is_paused() ? "true" : "false", video.enabled() ? "true" : "false",
           video.shown(), video.dropped(), audio.late_drops(), audio.full_drops(),
-          audio.limited_samples(), rebuffers_);
+          audio.limited_samples(), rebuffers_, audio.xruns(), audio.fill_ms(), audio.compensation());
     return stalled;
 }
 

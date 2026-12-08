@@ -14,7 +14,7 @@ const { createSafetyGuard } = require('./safety.js');
 const ui = require('./ui.js');
 
 /* Shown in the LOG panel, so a photo of it says which build runs. Bumped with the package version. */
-const APP_VERSION = '0.1.12';
+const APP_VERSION = '0.1.13';
 const CTL_SOCK = process.env.IDRIVE78_CTL_SOCK || '/run/idrive78-player/ctl.sock';
 const VIDEO_ID = 1;
 const FRAME_FILE = process.env.IDRIVE78_FRAME_FILE || '/dev/shm/mgu-video-idrive78';
@@ -422,6 +422,7 @@ function startApp(deps) {
         audioRetryCount = 0;
         audioEngineError = '';
         audioEngineRestarts = 0;
+        audioStatsLast = null;
         currentFile = f;
         state.audioError = '';
         state.notice = '';
@@ -590,6 +591,25 @@ function startApp(deps) {
         }
     }
 
+    /* The engine's audio counters (tick): xruns (underruns), frames dropped for a full buffer or for lateness,
+     * the buffer fill and the drift correction. Into the LOG when a drop counter moves, at most every 10 s, so
+     * crackle can be told apart from the route. */
+    let audioStatsLast = null;
+    let audioStatsAt = 0;
+    function noteAudioStats(ev) {
+        if (typeof ev.axrun !== 'number') return;
+        const cur = { x: ev.axrun, f: ev.afull || 0, l: ev.adrop || 0 };
+        const last = audioStatsLast;
+        audioStatsLast = cur;
+        if (!last) return;
+        const moved = cur.x !== last.x || cur.f !== last.f || cur.l !== last.l;
+        const now = Date.now();
+        if (!moved || now - audioStatsAt < 10000) return;
+        audioStatsAt = now;
+        diag('audio xrun=' + cur.x + ' full=' + cur.f + ' late=' + cur.l +
+            ' fill=' + String(ev.afill) + 'ms comp=' + String(ev.acomp), 'warn');
+    }
+
     function connectCtl() {
         if (shuttingDown || (ctlSock && !ctlSock.destroyed)) return;
         if (ctlRetryTimer) { clearTimeout(ctlRetryTimer); ctlRetryTimer = null; }
@@ -659,6 +679,7 @@ function startApp(deps) {
                         if (state.audioError) log.warn('player audio unavailable: ' + state.audioError);
                         redraw();
                     } else if (ev.ev === 'tick') {
+                        noteAudioStats(ev);
                         state.pos = ev.pos || 0;
                         state.dur = ev.dur || state.dur;
                         state.paused = !!ev.paused;

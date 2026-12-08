@@ -32,6 +32,9 @@ public:
     unsigned long long full_drops() const;
     unsigned long long limited_samples() const;
     unsigned long long errors() const;
+    unsigned long long xruns() const;
+    int fill_ms() const;
+    int compensation() const;
     int open_state() const;
     const std::string &device() const;
 

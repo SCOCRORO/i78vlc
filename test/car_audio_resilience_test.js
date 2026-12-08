@@ -131,6 +131,41 @@ async function testSdkProxyForms() {
     assert.ok(/call=struct/.test(b.describe()), b.describe());
 }
 
+/* Play, Stop, Play: the second acquire must wait until the first route is fully released, or the old
+ * A_UNAVAILABLE lands after the new A_AVAILABLE + connect and the source is unavailable under the new route. */
+async function testAcquireWaitsForRelease() {
+    const calls = [];
+    let finishDisconnect = null;
+    let nextId = 28;
+    const cmd = {
+        getListMainConnections: function () { calls.push('list'); return Promise.resolve({ listConnections: [] }); },
+        connect: function (a) { if (!a || typeof a !== 'object') return Promise.reject(new Error('Invalid argument')); calls.push('connect#' + nextId); return Promise.resolve({ mainConnectionID: nextId++, error: 'E_OK' }); },
+        disconnect: function (a) {
+            if (!a || typeof a !== 'object') return Promise.reject(new Error('Invalid argument'));
+            calls.push('disconnect#' + a.mainConnectionID);
+            return new Promise(function (resolve) { finishDisconnect = function () { resolve({ error: 'E_OK' }); }; });
+        },
+    };
+    const obs = {
+        hookSourceAvailablityStatusChange: function (a) {
+            if (!a || typeof a !== 'object') return Promise.reject(new Error('Invalid argument'));
+            calls.push(a.availability.availability);
+            return Promise.resolve({});
+        },
+    };
+    const audio = createCarAudio({ dataDir: tempDir(), commandControl: cmd, routingObserver: obs, log: log });
+    assert.strictEqual(await audio.acquire(), 28);
+    audio.release();
+    const second = audio.acquire();
+    await delay(20);
+    assert.ok(calls.indexOf('connect#29') < 0, 'no new connect while the old route is still being released: ' + calls.join(' '));
+    finishDisconnect();
+    assert.strictEqual(await second, 29);
+    const tail = calls.slice(calls.indexOf('disconnect#28'));
+    assert.deepStrictEqual(tail, ['disconnect#28', 'A_UNAVAILABLE', 'list', 'A_AVAILABLE', 'connect#29'],
+        'release finishes (A_UNAVAILABLE) before the next route is set up: ' + calls.join(' '));
+}
+
 (async function () {
     await testConcurrentAcquireSharesCallback();
     console.log('PASS  car_audio concurrent acquire notifies every caller');
@@ -138,6 +173,8 @@ async function testSdkProxyForms() {
     console.log('PASS  car_audio SOME/IP timeout resolves unavailable route');
     await testSdkProxyForms();
     console.log('PASS  car_audio connects through raw, positional and struct oap-sdk proxy forms');
+    await testAcquireWaitsForRelease();
+    console.log('PASS  car_audio: Play after Stop waits for the old route to be released');
 })().catch(function (err) {
     console.error(err && err.stack || err);
     process.exitCode = 1;

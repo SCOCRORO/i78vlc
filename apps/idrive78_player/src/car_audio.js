@@ -150,6 +150,10 @@ function createCarAudio(opts) {
 
     let activeConnId = null;
     let acquirePromise = null;
+    /* A release still on the wire (disconnect, then 287 A_UNAVAILABLE). The next play's acquire waits for it:
+     * otherwise its A_UNAVAILABLE could land after the new A_AVAILABLE + connect, marking the source unavailable
+     * under the new connection. */
+    let releasePromise = null;
     const callTimeoutMs = typeof opts.callTimeoutMs === 'number' ? opts.callTimeoutMs : DEFAULT_CALL_TIMEOUT_MS;
 
     function setProxies(cmd, obs) {
@@ -221,7 +225,8 @@ function createCarAudio(opts) {
             });
         }
 
-        const operation = cleanupStale()
+        const operation = (releasePromise || Promise.resolve())
+            .then(cleanupStale)
             .then(function () { return invoke(cmdProxy, 'getListMainConnections', {}, callTimeoutMs); })
             .then(function (res) {
                 const conns = connections(res);
@@ -271,7 +276,7 @@ function createCarAudio(opts) {
         }
         const id = activeConnId;
         activeConnId = null;
-        return invoke(cmdProxy, 'disconnect', { mainConnectionID: id }, callTimeoutMs)
+        const op = invoke(cmdProxy, 'disconnect', { mainConnectionID: id }, callTimeoutMs)
             .catch(function () {})
             .then(function () {
                 clearSavedRoute();
@@ -282,6 +287,9 @@ function createCarAudio(opts) {
                 }, callTimeoutMs).catch(function () {});
             })
             .then(function () { done(); });
+        releasePromise = op;
+        op.then(function () { if (releasePromise === op) releasePromise = null; });
+        return op;
     }
 
     return {

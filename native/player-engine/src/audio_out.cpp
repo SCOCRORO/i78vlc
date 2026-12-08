@@ -16,6 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <thread>
+#include <chrono>
 #include <vector>
 
 extern "C" {
@@ -57,7 +59,25 @@ struct AudioOut::Impl {
     std::atomic<int> volume_milli{1000};
     float dsp_env = 0.0f, dsp_lim = 0.0f;
 
-    unsigned long long samples = 0, packets = 0, late = 0, full = 0, limited = 0, errors = 0;
+    unsigned long long samples = 0, packets = 0, late = 0, full = 0, limited = 0, errors = 0, xruns = 0;
+
+    /* Drift: the engine paces audio by the CPU's monotonic clock, SmartX plays it on the audio DSP's clock. Any ppm
+     * between them slowly fills or drains the buffer until writes overflow (dropped frames) or underrun (an xrun per
+     * packet): both crackle. The fill measured before each write is held at the level it settled to in the first
+     * seconds, by stretching the resampler's output by at most 0.2 % (inaudible). */
+    double fill_avg = -1.0;      /* EMA of the buffer fill before a write, ms */
+    double fill_target = -1.0;   /* the fill to hold, ms; < 0: still measuring */
+    double fill_sum = 0.0;
+    int fill_n = 0;
+    unsigned long long since_comp = 0;
+    int comp = 0;                /* the compensation set last, samples per second */
+    std::atomic<int> fill_rep{-1}, comp_rep{0}; /* for tick, read from the engine's own thread */
+    void reset_drift() {
+        if (swr && comp) swr_set_compensation(swr, 0, (int)kRate);
+        fill_avg = -1.0; fill_target = -1.0; fill_sum = 0.0; fill_n = 0; since_comp = 0; comp = 0;
+        fill_rep.store(-1);
+        comp_rep.store(0);
+    }
     int state = 0;
 
     const int kPlayback = 0, kS16LE = 2, kRwInterleaved = 3, kNonblock = 1;
@@ -66,7 +86,9 @@ struct AudioOut::Impl {
 
     unsigned buffer_us() const {
         const char *e = getenv("MGU_ALSA_US");
-        return e && atoi(e) > 0 ? (unsigned)atoi(e) : 64000u;
+        /* 200 ms of room: one AC-3 frame is 32 ms and E-AC-3/DTS ones longer; with 64 ms most of them did not fit
+         * next to the lead and were dropped whole (crackle on files with those codecs). */
+        return e && atoi(e) > 0 ? (unsigned)atoi(e) : 200000u;
     }
     long drop_above_ms() const { return (long)(buffer_us() / 1000u) + 25; }
 
@@ -166,9 +188,41 @@ struct AudioOut::Impl {
         limited += lim_cnt;
     }
 
+    /* Before a frame goes through the resampler: measure the fill and keep it at its target. */
+    void track_drift() {
+        if (kind != ALSA || !pcm || !swr) return;
+        long d = 0;
+        if (A.delay(pcm, &d) != 0 || d <= 0) {
+            /* Empty or in xrun (a pause, a seek, the start): measure again from here. */
+            if (fill_target >= 0.0 || fill_n) reset_drift();
+            return;
+        }
+        const double ms = d * 1000.0 / (double)kRate;
+        fill_avg = fill_avg < 0.0 ? ms : fill_avg * 0.95 + ms * 0.05;
+        fill_rep.store((int)lrint(fill_avg));
+        if (fill_target < 0.0) {
+            /* the first ~100 frames (2-3 s) settle the level the pacing gives; never aim below 40 ms */
+            fill_sum += ms;
+            if (++fill_n >= 100) fill_target = std::max(40.0, fill_sum / fill_n);
+            return;
+        }
+        if (since_comp < kRate) return; /* once a second */
+        since_comp = 0;
+        const double err = fill_avg - fill_target; /* > 0: too much queued, play slightly fewer samples */
+        int want = (int)lrint(-err * 2.0);         /* samples per second; 50 ms off -> the 96 cap */
+        if (want > 96) want = 96;
+        if (want < -96) want = -96;
+        if (std::fabs(err) < 3.0) want = 0;
+        if (want != comp && swr_set_compensation(swr, want, (int)kRate) >= 0) {
+            comp = want;
+            comp_rep.store(want);
+        }
+    }
+
     void write_pcm(const int16_t *data, int n) {
         if (n <= 0) return;
         samples += (unsigned long long)n;
+        since_comp += (unsigned long long)n;
         if (kind == WAV && wav) {
             fwrite(data, 2 * kCh, (size_t)n, wav);
             wav_bytes += (uint32_t)(2 * kCh * n);
@@ -180,11 +234,28 @@ struct AudioOut::Impl {
             late++;
             return;
         }
-        long w = A.writei(pcm, data, (unsigned long)n);
-        if (w == -EAGAIN) full++;
-        else if (w < 0) {
+        /* Non-blocking PCM: a full buffer waits for room (the device drains it in real time) instead of dropping
+         * the frame, and a short write sends the rest. Bounded, so a stuck device cannot hang the engine. */
+        const int16_t *p = data;
+        long left = n;
+        int waited_ms = 0, recovers = 0;
+        while (left > 0) {
+            const long w = A.writei(pcm, p, (unsigned long)left);
+            if (w > 0) {
+                p += w * kCh;
+                left -= w;
+                continue;
+            }
+            if (w == -EAGAIN || w == 0) {
+                if (waited_ms >= 400) { full++; break; }
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                waited_ms += 2;
+                continue;
+            }
             errors++;
-            A.recover(pcm, (int)w, 1);
+            if (w == -EPIPE) xruns++;
+            reset_drift();
+            if (++recovers > 3 || A.recover(pcm, (int)w, 1) < 0) break;
         }
     }
 
@@ -241,6 +312,10 @@ bool AudioOut::start(const AVCodecParameters *par, double gain_db, bool even, do
             return false;
         }
         rc = p_->A.set_params(p_->pcm, p_->kS16LE, p_->kRwInterleaved, p_->kCh, p_->kRate, 1, p_->buffer_us());
+        if (rc < 0 && p_->buffer_us() != 64000u) {
+            /* the device may refuse a larger buffer: the size that worked before */
+            rc = p_->A.set_params(p_->pcm, p_->kS16LE, p_->kRwInterleaved, p_->kCh, p_->kRate, 1, 64000u);
+        }
         if (rc < 0) {
             *err = std::string("snd_pcm_set_params: ") + p_->A.strerror(rc);
             p_->A.close(p_->pcm);
@@ -258,6 +333,9 @@ bool AudioOut::switch_stream(const AVCodecParameters *par, std::string *err) {
     std::lock_guard<std::mutex> l(p_->m);
     p_->dsp_env = 0.0f;
     p_->dsp_lim = 0.0f;
+    /* the new track may have another rate or layout: the resampler is built again from its first frame */
+    p_->reset_drift();
+    if (p_->swr) swr_free(&p_->swr);
     return p_->open_decoder(par, err);
 }
 
@@ -286,7 +364,8 @@ bool AudioOut::feed(const AVPacket *pkt, std::string *err) {
                 return false;
             }
         }
-        const int cap = swr_get_out_samples(p_->swr, p_->fr->nb_samples);
+        p_->track_drift();
+        const int cap = swr_get_out_samples(p_->swr, p_->fr->nb_samples) + 256;
         p_->flt.resize((size_t)cap * 2);
         uint8_t *o[1] = {(uint8_t *)p_->flt.data()};
         const int n = swr_convert(p_->swr, o, cap, (const uint8_t **)p_->fr->extended_data, p_->fr->nb_samples);
@@ -304,6 +383,7 @@ void AudioOut::flush() {
     std::lock_guard<std::mutex> l(p_->m);
     if (p_->ctx) avcodec_flush_buffers(p_->ctx);
     if (p_->swr) swr_convert(p_->swr, nullptr, 0, nullptr, 0);
+    p_->reset_drift();
 }
 
 void AudioOut::close() {
@@ -336,6 +416,9 @@ unsigned long long AudioOut::late_drops() const { return p_ ? p_->late : 0; }
 unsigned long long AudioOut::full_drops() const { return p_ ? p_->full : 0; }
 unsigned long long AudioOut::limited_samples() const { return p_ ? p_->limited : 0; }
 unsigned long long AudioOut::errors() const { return p_ ? p_->errors : 0; }
+unsigned long long AudioOut::xruns() const { return p_ ? p_->xruns : 0; }
+int AudioOut::fill_ms() const { return p_ ? p_->fill_rep.load() : -1; }
+int AudioOut::compensation() const { return p_ ? p_->comp_rep.load() : 0; }
 int AudioOut::open_state() const { return p_ ? p_->state : 0; }
 const std::string &AudioOut::device() const {
     static const std::string empty;
