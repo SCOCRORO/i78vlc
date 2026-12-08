@@ -174,6 +174,59 @@ async function testRendererCloseIsShownAgainOnEntry() {
     env.app.shutdown();
 }
 
+/* mgu-render's X_CCU is the raw FrontCCU state (u16 knob counter, press/tilt bytes) repeated on every event; the app
+ * used to read it as deltas and named fields (ev.back, tilt 'SOUTH'), so on the car no press, tilt or back worked. */
+async function testControllerDrivesPlayer() {
+    const audio = {
+        acquire: function (cb) { cb(null, 42); return Promise.resolve(42); },
+        release: function () {},
+        isConnected: function () { return true; },
+    };
+    const env = makeApp(audio, 20);
+    const ccu = function (knob, press, tilt) { env.gpu.emit('ccu', { seq: 0, knob: knob, press: press, tilt: tilt }); };
+    env.app.playFile(file());
+    await delay(30);
+    assert.strictEqual(env.app.state.screen, 'player');
+    ccu(40000, 0, 0); /* first state: a counter value, no movement */
+    assert.strictEqual(env.app.state.screen, 'player', 'a raw knob counter is not a seek or a step');
+    const seeks = env.sock.commands.filter(function (c) { return c.op === 'seek'; }).length;
+    assert.strictEqual(seeks, 0, 'the knob counter must not be taken as a seek');
+
+    /* the OSD hides; a knob step brings it back instead of seeking */
+    env.app.state.osdVisible = false;
+    ccu(40001, 0, 0);
+    assert.strictEqual(env.app.state.osdVisible, true, 'turning the knob on a bare video shows the controls');
+    assert.strictEqual(env.sock.commands.filter(function (c) { return c.op === 'seek'; }).length, 0);
+
+    /* press on Vol - lowers the volume */
+    const before = env.app.state.volume;
+    env.app.redraw();
+    env.app.state.osdVisible = true;
+    /* walk focus to vol_down by knob steps: find it in the drawn items */
+    let guard = 0;
+    let k = 40001;
+    const focusedId = function () {
+        const ui = require('../apps/idrive78_player/src/ui.js');
+        const r = ui.renderFrame(env.app.state, 1796, 632);
+        return r.items[env.app.state.focusIdx] && r.items[env.app.state.focusIdx].id;
+    };
+    while (focusedId() !== 'vol_down' && guard++ < 30) { k++; ccu(k, 0, 0); }
+    assert.strictEqual(focusedId(), 'vol_down', 'the knob walks the focus through the controls');
+    ccu(k, 1, 0);
+    assert.ok(env.app.state.volume < before, 'PRESS runs the focused control (Vol -)');
+    ccu(k, 1, 0);
+    const afterHeld = env.app.state.volume;
+    ccu(k, 1, 0);
+    assert.strictEqual(env.app.state.volume, afterHeld, 'a held press repeats in every event but acts once');
+    ccu(k, 0, 0);
+
+    /* controller pushed left: back to the list */
+    ccu(k, 0, 10);
+    assert.strictEqual(env.app.state.screen, 'browser', 'tilt WEST leaves the player');
+    assert.ok(env.sock.commands.some(function (c) { return c.op === 'stop'; }), 'and stops the engine');
+    env.app.shutdown();
+}
+
 (async function () {
     await testVideoStartsWhenAudioRouteStalls();
     console.log('PASS  playback starts on timeout and UI leaves file browser immediately');
@@ -185,6 +238,8 @@ async function testRendererCloseIsShownAgainOnEntry() {
     console.log('PASS  a layer closed by the HMI shows again on the next entry');
     await testStopCancelsPendingPlay();
     console.log('PASS  Stop cancels pending start and releases late audio route');
+    await testControllerDrivesPlayer();
+    console.log('PASS  controller (raw X_CCU): knob steps focus, press acts once, tilt WEST goes back');
 })().catch(function (err) {
     console.error(err && err.stack || err);
     process.exitCode = 1;

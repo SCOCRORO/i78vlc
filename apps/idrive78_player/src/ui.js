@@ -165,6 +165,8 @@ function renderFrame(state, boxW, boxH) {
 
             drawTextTop(fmtTime(pos), sx, sy + px(22), px(24), THEME.text, 'num');
             drawTextTop(fmtTime(dur), sx + sw - px(100), sy + px(22), px(24), THEME.muted, 'num');
+            const volPct = Math.round((typeof state.volume === 'number' ? state.volume : 1) * 100);
+            drawTextTop('Volum ' + volPct + '%', Math.round(boxW / 2) - px(70), sy + px(22), px(24), THEME.text, 'num');
 
             /* Control buttons row */
             const btns = [
@@ -172,6 +174,8 @@ function renderFrame(state, boxW, boxH) {
                 { id: 'rw', label: '-10s', act: { type: 'seek_rel', delta: -10 } },
                 { id: 'playpause', label: state.paused ? 'Play' : 'Pauza', act: { type: 'toggle_pause' }, primary: true },
                 { id: 'ff', label: '+10s', act: { type: 'seek_rel', delta: 10 } },
+                { id: 'vol_down', label: 'Vol -', act: { type: 'vol_rel', step: -1 } },
+                { id: 'vol_up', label: 'Vol +', act: { type: 'vol_rel', step: 1 } },
                 { id: 'audio', label: state.audioShort || 'Audio', act: { type: 'next_audio' } },
                 { id: 'aspect', label: (state.aspect || 'fit').toUpperCase(), act: { type: 'next_aspect' } },
                 { id: 'dsp', label: state.even ? ('DSP +' + (state.gainDb || 0) + 'dB') : 'DSP Off', act: { type: 'toggle_dsp' } },
@@ -308,13 +312,21 @@ function renderFrame(state, boxW, boxH) {
 
     if (state.debugVisible && state.screen !== 'player') drawDebugPanel(rec, state, boxW, boxH, sc, drawTextTop, THEME);
 
+    /* focusId: a control to focus by name on this frame (e.g. Play/Pause when a file starts), whatever its index. */
+    let focusOut = focusIdx;
+    if (state.focusId) {
+        for (let i = 0; i < items.length; i++) {
+            if (items[i].id === state.focusId) { focusOut = i; break; }
+        }
+    }
+
     if (items.length > 0) {
-        const fi = Math.max(0, Math.min(items.length - 1, focusIdx));
+        const fi = Math.max(0, Math.min(items.length - 1, focusOut));
         const it = items[fi];
         drawFocus(it.x, it.y, it.w, it.h, it.r);
     }
 
-    return { rec: rec, items: items };
+    return { rec: rec, items: items, focusIdx: focusOut };
 }
 
 /* The diagnostic overlay stays below the screen's header / top bar, so the LOG
