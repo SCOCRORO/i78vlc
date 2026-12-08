@@ -48,11 +48,40 @@ async function testAudioManagerCallTimeout() {
     assert.strictEqual(audio.isConnected(), false);
 }
 
+/* The real oap-sdk typed proxy: method(args, timeoutMs) -> Promise, and a timeout that is not a number fails the call
+ * with "Invalid timeout" (seen on the car: Proxy[CommandControl@1]::getListMainConnections ... Invalid timeout). */
+async function testSdkProxySignature() {
+    const calls = [];
+    const sdk = function (name, reply) {
+        return function (args, timeout) {
+            if (typeof timeout !== 'number' || !(timeout > 0)) {
+                return Promise.reject(new Error('Proxy[X@1]::' + name + ' failed due to Error: Invalid timeout'));
+            }
+            calls.push(name);
+            return Promise.resolve(reply);
+        };
+    };
+    const cmd = {
+        getListMainConnections: sdk('getListMainConnections', { listConnections: [] }),
+        connect: sdk('connect', { mainConnectionID: 7, error: 'E_OK' }),
+        disconnect: sdk('disconnect', { error: 'E_OK' }),
+    };
+    const obs = { hookSourceAvailablityStatusChange: sdk('hookSourceAvailablityStatusChange', {}) };
+    const audio = createCarAudio({ dataDir: tempDir(), commandControl: cmd, routingObserver: obs, log: log });
+    const id = await audio.acquire();
+    assert.strictEqual(id, 7, 'the route connects through an SDK-shaped proxy (args, timeoutMs)');
+    assert.deepStrictEqual(calls, ['getListMainConnections', 'hookSourceAvailablityStatusChange', 'connect']);
+    await audio.release();
+    assert.deepStrictEqual(calls.slice(3), ['disconnect', 'hookSourceAvailablityStatusChange']);
+}
+
 (async function () {
     await testConcurrentAcquireSharesCallback();
     console.log('PASS  car_audio concurrent acquire notifies every caller');
     await testAudioManagerCallTimeout();
     console.log('PASS  car_audio SOME/IP timeout resolves unavailable route');
+    await testSdkProxySignature();
+    console.log('PASS  car_audio calls oap-sdk proxies as method(args, timeoutMs)');
 })().catch(function (err) {
     console.error(err && err.stack || err);
     process.exitCode = 1;

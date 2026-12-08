@@ -57,11 +57,10 @@ function invoke(proxy, method, arg, timeoutMs) {
             finish(new Error(method + ' timed out after ' + timeoutMs + ' ms'));
         }, timeoutMs || DEFAULT_CALL_TIMEOUT_MS);
         try {
-            if (proxy[method].length >= 2) {
-                proxy[method](arg, function (err, res) { finish(err, res); });
-            } else {
-                Promise.resolve(proxy[method](arg)).then(function (res) { finish(null, res); }, finish);
-            }
+            /* oap-sdk typed proxies: method(args, timeoutMs) -> Promise. The second argument is the SOME/IP call
+             * timeout and must be a number: a callback there fails every call with "Invalid timeout". */
+            Promise.resolve(proxy[method](arg, timeoutMs || DEFAULT_CALL_TIMEOUT_MS))
+                .then(function (res) { finish(null, res); }, finish);
         } catch (e) {
             finish(e);
         }
