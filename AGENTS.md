@@ -14,4 +14,4 @@
    - Pe ID7, `NORTH` și `WEST` sunt consumate de HMI; fiecare ecran și control OSD trebuie să fie complet navigabil folosind `TURN_CW`, `TURN_CCW`, `PRESS`, `BACK`, `EAST`, `SOUTH`.
 5. **Siguranță USB & VIM:**
    - Stick-urile USB (`/media/*`) se montează și citesc exclusiv **read-only** (`O_NOFOLLOW`, fără `remount,rw`).
-   - Comportamentul implicit în mers (`> 3 km/h`) oprește desenarea video (`DROP_VIDEO`) și trece în modul Audio-Only (Podcast).
+   - Video rulează mereu, parcat sau în mers: fără VIM și fără citirea vitezei (`Vehicle2` nu se declară; decizia proprietarului, 2026-12-08). Nu reintroduce oprirea video la viteză fără cererea explicită a proprietarului. Redarea se oprește doar când aplicația iese de pe ecran.
