@@ -128,6 +128,8 @@ function startApp(deps) {
     let ctlRetryTimer = null;
     let shuttingDown = false;
     let videoRegistered = false;
+    let videoFileIno = -1;
+    let videoRegisterTimer = null;
     let playStartTimer = null;
     let playAttemptSeq = 0;
     let screenVisible = true;
@@ -148,14 +150,54 @@ function startApp(deps) {
         }
     }
 
+    function frameFileStat() {
+        try {
+            const st = fs.statSync(FRAME_FILE);
+            return st.isFile() ? st : null;
+        } catch (_) { return null; }
+    }
+
+    /* mgu-render opens the frame file when it receives VIDEO and refuses the
+     * registration when the file is not there yet. The daemon spawns the
+     * engine only after the play command, so on the first play the file does
+     * not exist when the player screen is drawn: keep retrying until the
+     * engine writes its first frame, otherwise the video op draws nothing for
+     * the whole playback. */
+    function scheduleVideoRegister() {
+        if (videoRegisterTimer || shuttingDown) return;
+        videoRegisterTimer = setTimeout(function () {
+            videoRegisterTimer = null;
+            if (!state.playing || state.screen !== 'player') return;
+            syncVideoRegistration();
+            if (videoRegistered) redraw();
+        }, 200);
+        /* Do not keep the process alive just because a frame file is late. */
+        if (videoRegisterTimer.unref) videoRegisterTimer.unref();
+    }
+
     function syncVideoRegistration() {
         const want = state.screen === 'player' && state.playing && state.videoAllowed;
-        if (want && !videoRegistered && gpu.ready) {
-            gpu.video(VIDEO_ID, FRAME_FILE);
+        if (!want) {
+            if (videoRegistered && gpu.ready) {
+                gpu.video(VIDEO_ID, null);
+                videoRegistered = false;
+                videoFileIno = -1;
+            }
+            return;
+        }
+        if (!gpu.ready) return;
+        const st = frameFileStat();
+        if (!st) {
+            scheduleVideoRegister();
+            return;
+        }
+        /* st.ino changes when the engine recreates the file (a new playback),
+         * and a renderer holding the old file would freeze on its last frame. */
+        if (!videoRegistered || st.ino !== videoFileIno) {
             videoRegistered = true;
-        } else if (!want && videoRegistered && gpu.ready) {
-            gpu.video(VIDEO_ID, null);
-            videoRegistered = false;
+            videoFileIno = st.ino;
+            gpu.video(VIDEO_ID, FRAME_FILE);
+            diag('video registered ' + FRAME_FILE);
         }
     }
 
@@ -182,6 +224,7 @@ function startApp(deps) {
     function stopPlayback() {
         playAttemptSeq++;
         if (playStartTimer) { clearTimeout(playStartTimer); playStartTimer = null; }
+        if (videoRegisterTimer) { clearTimeout(videoRegisterTimer); videoRegisterTimer = null; }
         if (currentFile) savePosition(currentFile, state.pos, state.dur);
         state.playing = false;
         state.paused = false;
@@ -384,6 +427,8 @@ function startApp(deps) {
                         state.audioError = ev.audio_error || '';
                         state.audioShort = state.audioError ? 'NO AUDIO' : (tr ? (tr.lang || tr.codec).toUpperCase() : 'Audio');
                         state.audioLabel = state.audioError ? 'Video only: audio output unavailable' : (tr ? (tr.codec.toUpperCase() + ' ' + tr.ch + 'ch') : '');
+                        diag('stream ' + state.vw + 'x' + state.vh + (state.hw ? ' hw' : ' sw') +
+                            ' audio=' + (state.audioError ? 'error' : String(state.audioIdx)));
                         if (state.audioError) log.warn('player audio unavailable: ' + state.audioError);
                         redraw();
                     } else if (ev.ev === 'tick') {
@@ -444,7 +489,8 @@ function startApp(deps) {
                 boxH = box.h;
                 state.hmi = boxW >= 2400 ? 'ID8' : 'ID7';
                 state.nv12 = !!info.videoNv12;
-                diag('renderer ready ' + state.hmi + ' layer=' + boxW + 'x' + boxH);
+                diag('renderer ready ' + state.hmi + ' layer=' + boxW + 'x' + boxH +
+                    ' video=' + (info.video ? 'yes' : 'no') + (state.nv12 ? ' nv12' : ''));
                 gpu.place({ x: box.x, y: box.y, w: box.w, h: box.h, scale: 1, ox: 0, oy: 0 });
                 if (screenVisible) {
                     gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
@@ -540,6 +586,10 @@ function startApp(deps) {
             ' onScreen=' + String(!!ev.onScreen) + ' front=' + String(!!ev.front));
     });
 
+    gpu.on('renderer-error', function (message) {
+        diag('renderer error: ' + String(message), 'warn');
+    });
+
     gpu.on('close', function () {
         if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null; }
         if (osdTimer) { clearTimeout(osdTimer); osdTimer = null; }
@@ -584,6 +634,7 @@ function startApp(deps) {
             if (osdTimer) { clearTimeout(osdTimer); osdTimer = null; }
             if (playStartTimer) { clearTimeout(playStartTimer); playStartTimer = null; }
             if (ctlRetryTimer) { clearTimeout(ctlRetryTimer); ctlRetryTimer = null; }
+            if (videoRegisterTimer) { clearTimeout(videoRegisterTimer); videoRegisterTimer = null; }
             stopPlayback();
             if (ctlSock) try { ctlSock.destroy(); } catch (_) {}
             if (gpu.close) gpu.close();

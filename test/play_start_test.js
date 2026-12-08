@@ -5,6 +5,12 @@ const EventEmitter = require('events');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+
+/* The renderer opens this file when it receives the video registration; the
+ * engine creates it only after the play command, so the app must wait. */
+const FRAME_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'i78-frame-')), 'mgu-video-test');
+process.env.IDRIVE78_FRAME_FILE = FRAME_FILE;
+
 const { startApp } = require('../apps/idrive78_player/src/main.js');
 
 function FakeGpu() {
@@ -108,11 +114,38 @@ async function testStopCancelsPendingPlay() {
     env.app.shutdown();
 }
 
+async function testVideoRegistrationWaitsForEngineFrame() {
+    const audio = {
+        acquire: function (cb) { cb(null, 3); return Promise.resolve(3); },
+        release: function () {},
+        isConnected: function () { return true; },
+    };
+    const env = makeApp(audio, 20);
+    env.app.playFile(file());
+    await delay(40);
+    const early = env.gpu.videos.filter(function (v) { return v[1] === FRAME_FILE; });
+    assert.strictEqual(early.length, 0,
+        'the renderer must not be asked for a frame file the engine has not created yet');
+    fs.writeFileSync(FRAME_FILE, 'MGVF');
+    await delay(280);
+    const regs = env.gpu.videos.filter(function (v) { return v[1] === FRAME_FILE; });
+    assert.strictEqual(regs.length, 1,
+        'video registration is retried once the engine writes its first frame');
+    assert.strictEqual(regs[0][0], 1);
+    env.app.stopPlayback();
+    assert.ok(env.gpu.videos.some(function (v) { return v[0] === 1 && v[1] === null; }),
+        'stopping playback drops the video registration');
+    env.app.shutdown();
+    try { fs.unlinkSync(FRAME_FILE); } catch (_) {}
+}
+
 (async function () {
     await testVideoStartsWhenAudioRouteStalls();
     console.log('PASS  playback starts on timeout and UI leaves file browser immediately');
     await testAudioSuccessStartsOnce();
     console.log('PASS  playback starts once when AudioManager succeeds');
+    await testVideoRegistrationWaitsForEngineFrame();
+    console.log('PASS  video registration waits for the engine frame file (mgu-render opens eagerly)');
     await testStopCancelsPendingPlay();
     console.log('PASS  Stop cancels pending start and releases late audio route');
 })().catch(function (err) {

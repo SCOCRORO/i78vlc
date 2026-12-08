@@ -271,8 +271,17 @@ function renderReplay(file, w, h, setupFn) {
             app.setBox(w, h);
             gpu.place({ x: 0, y: 0, w: w, h: h, scale: 1, ox: 0, oy: 0 });
             setupFn(app, gpu);
+            /* The app registers the video only once the engine's frame file is
+             * there; on a unit the engine creates it right after play. Stand in
+             * for it so the replay carries the VIDEO message the renderer needs. */
+            let stub = false;
+            if (app.state.screen === 'player' && app.state.playing && app.state.videoAllowed !== false) {
+                try { fs.writeFileSync('/dev/shm/mgu-video-idrive78', 'MGVF'); stub = true; } catch (_) {}
+            }
             app.redraw();
             gpu.close();
+            app.shutdown();
+            if (stub) { try { fs.unlinkSync('/dev/shm/mgu-video-idrive78'); } catch (_) {} }
             resolve();
         });
         gpu.connect();
