@@ -16,8 +16,9 @@ function createSafetyGuard(opts) {
     const onPolicyChange = opts.onPolicyChange || function () {};
     const onExit = opts.onExit || function () {};
 
-    let speedKmh = 0;
-    let speedAt = nowFn();
+    /* No speed yet counts as moving: a parked default would show video for 5 s at start while driving. */
+    let speedKmh = null;
+    let speedAt = 0;
     let visible = true;
     let focused = true;
     let vim = opts.vim !== undefined ? !!opts.vim : true;

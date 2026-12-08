@@ -14,7 +14,7 @@ const { createSafetyGuard } = require('./safety.js');
 const ui = require('./ui.js');
 
 /* Shown in the LOG panel, so a photo of it says which build runs. Bumped with the package version. */
-const APP_VERSION = '0.1.14';
+const APP_VERSION = '0.1.15';
 const CTL_SOCK = process.env.IDRIVE78_CTL_SOCK || '/run/idrive78-player/ctl.sock';
 const VIDEO_ID = 1;
 const FRAME_FILE = process.env.IDRIVE78_FRAME_FILE || '/dev/shm/mgu-video-idrive78';
@@ -146,10 +146,23 @@ function startApp(deps) {
         if (state.debugLogs.length > 12) state.debugLogs.shift();
         const fn = level === 'warn' ? log.warn : log.info;
         if (fn) fn.call(log, String(message));
-        if (gpu && gpu.ready) redraw();
+        /* Only the open LOG panel shows the line: no frame otherwise. Deferred and coalesced, since diag is called
+         * from inside redraw (video registration) and in bursts. */
+        if (state.debugVisible) scheduleRedraw();
+    }
+
+    let redrawPending = false;
+    function scheduleRedraw() {
+        if (redrawPending) return;
+        redrawPending = true;
+        setImmediate(function () {
+            redrawPending = false;
+            if (!shuttingDown && gpu && gpu.ready) redraw();
+        });
     }
 
     let currentFile = null;
+    let lastPosSave = 0;
     let lastItems = [];
     let boxW = state.hmi === 'ID8' ? 2880 : 1796;
     let boxH = state.hmi === 'ID8' ? 764 : 632;
@@ -253,6 +266,7 @@ function startApp(deps) {
         syncVideoRegistration();
         const r = ui.renderFrame(state, boxW, boxH);
         lastItems = r.items;
+        if (typeof r.pages === 'number' && state.page > r.pages - 1) state.page = Math.max(0, r.pages - 1);
         if (state.focusId) {
             state.focusIdx = r.focusIdx;
             state.focusId = null;
@@ -430,6 +444,7 @@ function startApp(deps) {
         audioEngineError = '';
         audioEngineRestarts = 0;
         audioStatsLast = null;
+        lastPosSave = Date.now();
         currentFile = f;
         state.audioError = '';
         state.notice = '';
@@ -532,7 +547,9 @@ function startApp(deps) {
             sendCtl({ op: 'scan_usb' });
         } else if (act.type === 'page') {
             state.page = Math.max(0, state.page + act.delta);
-            state.focusIdx = 0;
+            /* the focus stays on the page button pressed, so Pagina > / < can be pressed again; redraw clamps the
+             * page to the last one */
+            state.focusId = act.delta > 0 ? 'next_page' : 'prev_page';
             redraw();
         } else if (act.type === 'play_idx') {
             const f = state.files[act.index];
@@ -617,101 +634,129 @@ function startApp(deps) {
             ' fill=' + String(ev.afill) + 'ms comp=' + String(ev.acomp), 'warn');
     }
 
+    /* One event from the daemon (the engine's, forwarded): the USB list, a file opened, progress, the end. */
+    function handleDaemonEvent(ev) {
+        if (!ev || typeof ev !== 'object') return;
+        if (ev.ev === 'usb') {
+            state.mountsCount = (ev.mounts || []).length;
+            state.files = (ev.items || []).map(function (it) {
+                const sv = positions[it.name + ':' + it.size];
+                if (sv) { it.resumePos = sv.pos; it.resumeDur = sv.dur; }
+                return it;
+            });
+            redraw();
+        } else if (ev.ev === 'open') {
+            state.audioPending = false;
+            state.vw = ev.w || 1280;
+            state.vh = ev.h || 720;
+            state.dur = ev.dur || 0;
+            state.hw = !!ev.hw;
+            state.audioTracks = ev.audio_tracks || [];
+            state.audioIdx = ev.audio_idx;
+            const tr = state.audioTracks.find(function (t) { return t.id === ev.audio_idx; });
+            audioEngineError = ev.audio_error || '';
+            if (audioEngineError) {
+                /* ALSA did not open when the file started. Try once more now that the route may be
+                 * up; the app would otherwise stay silent for the whole film. */
+                state.audioError = audioEngineError;
+                if (!state.audioRouteError && audioEngineRestarts < 1 &&
+                    carAudio.isConnected && carAudio.isConnected()) {
+                    audioEngineRestarts++;
+                    if (audioEngineRestartTimer) clearTimeout(audioEngineRestartTimer);
+                    audioEngineRestartTimer = setTimeout(function () {
+                        audioEngineRestartTimer = null;
+                        restartEngineForAudio();
+                    }, 3000);
+                    if (audioEngineRestartTimer.unref) audioEngineRestartTimer.unref();
+                }
+            } else if (state.audioRouteError) {
+                state.audioError = state.audioRouteError;
+            } else {
+                state.audioError = '';
+            }
+            state.notice = state.audioError ? 'Video pornit fara sunet. Reincerc...' : '';
+            if (state.audioError) state.audioShort = 'NO AUDIO';
+            else if (!state.audioTracks.length) state.audioShort = 'FARA AUDIO';
+            else state.audioShort = tr ? String(tr.lang || tr.codec).toUpperCase() : 'Audio';
+            state.audioLabel = state.audioError ? 'Video only: audio output unavailable' :
+                (!state.audioTracks.length ? 'Fisierul nu are pista audio' :
+                    (tr ? (String(tr.codec || '').toUpperCase() + ' ' + (tr.ch || '?') + 'ch') : ''));
+            diag('stream ' + state.vw + 'x' + state.vh + (state.hw ? ' hw' : ' sw') +
+                ' audio=' + (state.audioError ? 'error' : String(state.audioIdx)) +
+                (ev.audio ? ' dev=' + String(ev.audio) : '') +
+                (state.audioError ? ' (' + state.audioError + ')' : ''));
+            if (state.audioError) log.warn('player audio unavailable: ' + state.audioError);
+            redraw();
+        } else if (ev.ev === 'tick') {
+            noteAudioStats(ev);
+            const shownBefore = Math.floor(state.pos) + ':' + Math.floor(state.dur) + ':' + state.paused;
+            state.pos = ev.pos || 0;
+            state.dur = ev.dur || state.dur;
+            state.paused = !!ev.paused;
+            /* A killed app (HMI, ignition off) never reaches Stop: keep the resume point every 30 s. */
+            const nowMs = Date.now();
+            if (state.playing && currentFile && nowMs - lastPosSave >= 30000) {
+                lastPosSave = nowMs;
+                savePosition(currentFile, state.pos, state.dur);
+            }
+            /* ticks come every 0.5 s; the OSD shows whole seconds, so draw only when they changed */
+            const shownNow = Math.floor(state.pos) + ':' + Math.floor(state.dur) + ':' + state.paused;
+            if ((state.osdVisible || !state.videoAllowed) && shownNow !== shownBefore) redraw();
+        } else if (ev.ev === 'audio_track') {
+            state.audioIdx = ev.id;
+            state.audioShort = String(ev.codec || 'AUD').toUpperCase();
+            state.audioLabel = String(ev.codec || '').toUpperCase();
+            redraw();
+        } else if (ev.ev === 'end') {
+            stopPlayback();
+        } else if (ev.ev === 'error') {
+            const message = ev.error || ev.msg || 'unknown error';
+            log.warn('player engine error: ' + message);
+            stopPlayback();
+            state.notice = 'Redare esuata: ' + message;
+            redraw();
+        } else if (ev.ev === 'exit') {
+            /* An engine we did not stop that died (non-zero code, or a signal: a crash is code null,
+             * signal SIGSEGV/SIGABRT) leaves nothing playing: back to the list with the reason. The
+             * daemon marks the engines it stopped itself (stopped: true). */
+            const crashed = !ev.stopped && (ev.code || (ev.signal && ev.signal !== 'SIGTERM' && ev.signal !== 'SIGKILL'));
+            if (crashed && state.playing) {
+                const why = ev.code ? 'cod ' + ev.code : String(ev.signal);
+                log.warn('player engine exited: ' + why);
+                diag('engine exited: ' + why, 'warn');
+                stopPlayback();
+                state.notice = 'Motorul video s-a oprit (' + why + ')';
+                redraw();
+            }
+        }
+    }
+
     function connectCtl() {
         if (shuttingDown || (ctlSock && !ctlSock.destroyed)) return;
         if (ctlRetryTimer) { clearTimeout(ctlRetryTimer); ctlRetryTimer = null; }
         ctlSock = net.createConnection(CTL_SOCK);
         const sock = ctlSock;
+        /* a half line left by an earlier connection must not be glued to this one's first line */
+        ctlBuf = '';
         sock.on('connect', function () {
             diag('daemon connected');
             sendCtl({ op: 'scan_usb' });
         });
         sock.on('data', function (chunk) {
+            if (sock !== ctlSock) return;
             ctlBuf += chunk.toString('utf8');
+            if (ctlBuf.length > (1 << 20) && ctlBuf.indexOf('\n') < 0) ctlBuf = ''; /* no newline in 1 MiB: junk */
             let nl;
             while ((nl = ctlBuf.indexOf('\n')) >= 0) {
                 const line = ctlBuf.slice(0, nl).trim();
                 ctlBuf = ctlBuf.slice(nl + 1);
                 if (!line) continue;
                 try {
-                    const ev = JSON.parse(line);
-                    if (ev.ev === 'usb') {
-                        state.mountsCount = (ev.mounts || []).length;
-                        state.files = (ev.items || []).map(function (it) {
-                            const sv = positions[it.name + ':' + it.size];
-                            if (sv) { it.resumePos = sv.pos; it.resumeDur = sv.dur; }
-                            return it;
-                        });
-                        redraw();
-                    } else if (ev.ev === 'open') {
-                        state.audioPending = false;
-                        state.vw = ev.w || 1280;
-                        state.vh = ev.h || 720;
-                        state.dur = ev.dur || 0;
-                        state.hw = !!ev.hw;
-                        state.audioTracks = ev.audio_tracks || [];
-                        state.audioIdx = ev.audio_idx;
-                        const tr = state.audioTracks.find(function (t) { return t.id === ev.audio_idx; });
-                        audioEngineError = ev.audio_error || '';
-                        if (audioEngineError) {
-                            /* ALSA did not open when the file started. Try once more now that the route may be
-                             * up; the app would otherwise stay silent for the whole film. */
-                            state.audioError = audioEngineError;
-                            if (!state.audioRouteError && audioEngineRestarts < 1 &&
-                                carAudio.isConnected && carAudio.isConnected()) {
-                                audioEngineRestarts++;
-                                if (audioEngineRestartTimer) clearTimeout(audioEngineRestartTimer);
-                                audioEngineRestartTimer = setTimeout(function () {
-                                    audioEngineRestartTimer = null;
-                                    restartEngineForAudio();
-                                }, 3000);
-                                if (audioEngineRestartTimer.unref) audioEngineRestartTimer.unref();
-                            }
-                        } else if (state.audioRouteError) {
-                            state.audioError = state.audioRouteError;
-                        } else {
-                            state.audioError = '';
-                        }
-                        state.notice = state.audioError ? 'Video pornit fara sunet. Reincerc...' : '';
-                        if (state.audioError) state.audioShort = 'NO AUDIO';
-                        else if (!state.audioTracks.length) state.audioShort = 'FARA AUDIO';
-                        else state.audioShort = tr ? String(tr.lang || tr.codec).toUpperCase() : 'Audio';
-                        state.audioLabel = state.audioError ? 'Video only: audio output unavailable' :
-                            (!state.audioTracks.length ? 'Fisierul nu are pista audio' :
-                                (tr ? (tr.codec.toUpperCase() + ' ' + tr.ch + 'ch') : ''));
-                        diag('stream ' + state.vw + 'x' + state.vh + (state.hw ? ' hw' : ' sw') +
-                            ' audio=' + (state.audioError ? 'error' : String(state.audioIdx)) +
-                            (ev.audio ? ' dev=' + String(ev.audio) : '') +
-                            (state.audioError ? ' (' + state.audioError + ')' : ''));
-                        if (state.audioError) log.warn('player audio unavailable: ' + state.audioError);
-                        redraw();
-                    } else if (ev.ev === 'tick') {
-                        noteAudioStats(ev);
-                        state.pos = ev.pos || 0;
-                        state.dur = ev.dur || state.dur;
-                        state.paused = !!ev.paused;
-                        if (state.osdVisible || !state.videoAllowed) redraw();
-                    } else if (ev.ev === 'audio_track') {
-                        state.audioIdx = ev.id;
-                        state.audioShort = String(ev.codec || 'AUD').toUpperCase();
-                        redraw();
-                    } else if (ev.ev === 'end') {
-                        stopPlayback();
-                    } else if (ev.ev === 'error') {
-                        const message = ev.error || ev.msg || 'unknown error';
-                        log.warn('player engine error: ' + message);
-                        stopPlayback();
-                        state.notice = 'Redare esuata: ' + message;
-                        redraw();
-                    } else if (ev.ev === 'exit') {
-                        if (ev.code && state.playing) {
-                            log.warn('player engine exited with code ' + ev.code);
-                            stopPlayback();
-                            state.notice = 'Motorul video s-a oprit (cod ' + ev.code + ')';
-                            redraw();
-                        }
-                    }
-                } catch (_) {}
+                    handleDaemonEvent(JSON.parse(line));
+                } catch (e) {
+                    /* A malformed line, or a handler that threw: never silently - the state may be half-updated. */
+                    diag('daemon event error: ' + (e && e.message ? e.message : e), 'warn');
+                }
             }
         });
         sock.on('error', function (e) {
@@ -721,6 +766,12 @@ function startApp(deps) {
             if (ctlSock === sock) ctlSock = null;
             if (shuttingDown || ctlRetryTimer) return;
             diag('daemon disconnected; retrying', 'warn');
+            /* the daemon stops the engine when its client goes: nothing plays any more */
+            if (state.playing) {
+                stopPlayback();
+                state.notice = 'Legatura cu motorul video s-a pierdut. Reporneste redarea.';
+                redraw();
+            }
             ctlRetryTimer = setTimeout(function () {
                 ctlRetryTimer = null;
                 connectCtl();
@@ -931,6 +982,7 @@ function startApp(deps) {
         runAction: runAction,
         redraw: redraw,
         diag: diag,
+        handleDaemonEvent: handleDaemonEvent,
         setScreenVisible: function (vis) {
             hostVisible = !!vis;
             diag('RHMI screen ' + (hostVisible ? 'VISIBLE' : 'HIDDEN'));
@@ -996,12 +1048,31 @@ function bootOap() {
             inst = startApp({ log: log });
             someipBuilders.buildAndInitTypedProxy('de.bmw.infotainment.vehicle.Vehicle2', '1', 10000)
                 .then(function (vp) {
-                    return vp.statusCarSpeed2.subscribe(function (v) {
+                    const field = vp.statusCarSpeed2;
+                    let seen = false;
+                    let lastAt = 0;
+                    const onSpeed = function (v) {
+                        lastAt = Date.now();
                         const kmh = (v && typeof v === 'object') ? (v.speed !== undefined ? v.speed : v.value) : v;
+                        /* the struct's shape is not documented: the first value goes to the LOG */
+                        if (!seen && inst) { seen = true; inst.diag('speed first value ' + JSON.stringify(v) + ' -> ' + String(kmh)); }
                         if (inst) inst.safety.updateSpeed(kmh);
-                    });
+                    };
+                    /* A field may notify only on change: a car standing still would then look stale (> 5 s =
+                     * moving) and, with VIM off, lose the video while parked. Read it when no notification came. */
+                    if (typeof field.getValue === 'function') {
+                        const poll = setInterval(function () {
+                            if (Date.now() - lastAt < 2000) return;
+                            Promise.resolve().then(function () { return field.getValue(); }).then(onSpeed, function () {});
+                        }, 2000);
+                        if (poll.unref) poll.unref();
+                    }
+                    return field.subscribe(onSpeed);
                 })
-                .catch(function (e) { log.warn('Vehicle2 unavailable: ' + e); });
+                .catch(function (e) {
+                    log.warn('Vehicle2 unavailable: ' + e);
+                    if (inst) inst.diag('Vehicle2 (speed) unavailable: ' + e, 'warn');
+                });
 
             Promise.all([
                 someipBuilders.buildAndInitTypedProxy('org.genivi.am.commandinterface.CommandControl', '1', 10000),

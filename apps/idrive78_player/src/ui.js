@@ -40,6 +40,29 @@ function fmtBytes(b) {
     return Math.round(b / 1024) + ' KB';
 }
 
+/* The baked atlases hold ASCII (and a few symbols) only: Romanian and other accented letters in file names would
+ * draw as '?'. Show them without their marks (s for ș, a for ă, ...), and plain punctuation for typographic ones. */
+const FOLD = {
+    '\u0103': 'a', '\u00e2': 'a', '\u00ee': 'i', '\u0219': 's', '\u015f': 's', '\u021b': 't', '\u0163': 't',
+    '\u0102': 'A', '\u00c2': 'A', '\u00ce': 'I', '\u0218': 'S', '\u015e': 'S', '\u021a': 'T', '\u0162': 'T',
+    '\u2013': '-', '\u2014': '-', '\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"', '\u201e': '"',
+    '\u2026': '...', '\u00a0': ' ',
+};
+function asciiText(s) {
+    s = String(s == null ? '' : s);
+    if (!/[^\x20-\x7e]/.test(s)) return s;
+    let out = '';
+    for (const ch of s) {
+        if (FOLD[ch] !== undefined) { out += FOLD[ch]; continue; }
+        const code = ch.codePointAt(0);
+        if (code >= 0x20 && code <= 0x7e) { out += ch; continue; }
+        /* other accented Latin letters: the base letter (NFD splits off the mark) */
+        const base = typeof ch.normalize === 'function' ? ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : '';
+        out += /^[\x20-\x7e]+$/.test(base) ? base : (code === 0xb0 || code === 0xb1 || code === 0xb7 || code === 0xd7 ? ch : '?');
+    }
+    return out;
+}
+
 function trunc(s, maxLen) {
     s = String(s || '');
     return s.length > maxLen ? s.slice(0, maxLen - 3) + '...' : s;
@@ -65,14 +88,16 @@ function renderFrame(state, boxW, boxH) {
     const px = function (v) { return Math.round(v * sc); };
     const rec = new Recorder(boxW, boxH, { textScale: 1 });
     const items = [];
+    let pages = 1;
 
     function pushItem(id, x, y, w, h, act, r) {
         items.push({ id: id, x: x, y: y, w: w, h: h, act: act, r: r || px(12) });
     }
 
     function drawTextTop(str, x, topY, size, col, fam) {
-        /* record.js rec.text(str, x, y, ...) expects y as baseline; offset by ~0.82*size */
-        rec.text(str, x, topY + Math.round(size * 0.82), size, col, fam);
+        /* record.js rec.text(str, x, y, size, c, opts) expects y as the baseline (~0.82*size below the top) and
+         * the family in opts.font; literal: our strings are already the words to show (no t() lookup). */
+        rec.text(asciiText(str), x, topY + Math.round(size * 0.82), size, col, { font: fam || 'label', literal: true });
     }
 
     function drawFocus(x, y, w, h, r) {
@@ -106,7 +131,7 @@ function renderFrame(state, boxW, boxH) {
             rec.roundRect(cx + px(40), cy + px(36), px(200), px(44), px(10), THEME.accentSoft);
             drawTextTop('AUDIO ONLY', cx + px(58), cy + px(44), px(24), THEME.accent, 'bold');
             drawTextTop(trunc(state.title || 'Media Player', 44), cx + px(40), cy + px(108), px(44), THEME.text, 'bold');
-            const reason = !vAllowed ? 'Video oprit automat in mers — redare audio continua in difuzoare' : 'Mod Audio-Only activ';
+            const reason = !vAllowed ? 'Video oprit automat in mers - redare audio continua in difuzoare' : 'Mod Audio-Only activ';
             drawTextTop(reason, cx + px(40), cy + px(176), px(28), THEME.muted, 'label');
             const dur = state.dur || 0;
             const pos = state.pos || 0;
@@ -251,7 +276,9 @@ function renderFrame(state, boxW, boxH) {
             const rowH = px(94);
             const gap = px(12);
             const perPage = Math.max(1, Math.floor((listH + gap) / (rowH + gap)));
-            const page = state.page || 0;
+            pages = Math.max(1, Math.ceil(files.length / perPage));
+            /* never past the last page (Pagina > on it, or a shorter list after a rescan) */
+            const page = Math.max(0, Math.min(pages - 1, state.page || 0));
             const start = page * perPage;
             const end = Math.min(files.length, start + perPage);
 
@@ -296,6 +323,10 @@ function renderFrame(state, boxW, boxH) {
         rec.strokeRoundRect(nextX, fy, fbw, fbh, px(12), 1, THEME.border);
         drawTextTop('Pagina >', nextX + px(40), fy + px(18), px(26), THEME.text, 'bold');
         pushItem('next_page', nextX, fy, fbw, fbh, { type: 'page', delta: 1 }, px(12));
+        if (pages > 1) {
+            const pg = Math.max(0, Math.min(pages - 1, state.page || 0));
+            drawTextTop((pg + 1) + ' / ' + pages, nextX + fbw + px(24), fy + px(18), px(26), THEME.muted, 'num');
+        }
 
         const vimX = boxW - pad - px(320) - px(16) - px(220);
         rec.roundRect(vimX, fy, px(220), fbh, px(12), state.vim !== false ? THEME.accentSoft : THEME.panel);
@@ -326,7 +357,7 @@ function renderFrame(state, boxW, boxH) {
         drawFocus(it.x, it.y, it.w, it.h, it.r);
     }
 
-    return { rec: rec, items: items, focusIdx: focusOut };
+    return { rec: rec, items: items, focusIdx: focusOut, pages: pages };
 }
 
 /* The diagnostic overlay stays below the screen's header / top bar, so the LOG
@@ -361,4 +392,5 @@ module.exports = {
     computeAspectBox: computeAspectBox,
     debugPanelLayout: debugPanelLayout,
     renderFrame: renderFrame,
+    asciiText: asciiText,
 };

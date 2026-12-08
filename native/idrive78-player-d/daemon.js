@@ -18,6 +18,24 @@ const APP_ID = 'idrive78_player';
 let child = null;
 let activeClient = null;
 let stopTimer = null;
+/* Each play gets a number; a start whose turn came after a newer play was asked for does nothing. Without it, two
+ * plays while the old engine was still exiting both waited on that exit and both spawned: two engines writing to
+ * the same frame file and the same SmartX PCM. */
+let playSeq = 0;
+/* Only USB media, read-only (AGENTS.md 5): an absolute path under these roots, no symlink anywhere in it. */
+const MEDIA_ROOTS = (process.env.IDRIVE78_USB_ROOTS ? process.env.IDRIVE78_USB_ROOTS.split(':') : ['/media', '/run/media', '/mnt/usb'])
+    .filter(function (r) { return r && path.isAbsolute(r); });
+
+function checkSource(src) {
+    if (typeof src !== 'string' || !src || src.indexOf('\0') >= 0) return 'missing source';
+    if (!path.isAbsolute(src) || path.normalize(src) !== src) return 'source must be a plain absolute path';
+    if (!MEDIA_ROOTS.some(function (r) { return src.indexOf(r.replace(/\/+$/, '') + '/') === 0; })) return 'source outside the USB media roots';
+    let real;
+    try { real = fs.realpathSync(src); } catch (e) { return 'source not found'; }
+    if (real !== src) return 'source goes through a symlink';
+    try { if (!fs.lstatSync(src).isFile()) return 'source is not a regular file'; } catch (e) { return 'source not found'; }
+    return null;
+}
 
 function log(msg) {
     process.stderr.write('[idrive78-player-d] ' + msg + '\n');
@@ -61,6 +79,7 @@ function stopEngine(cb) {
         return;
     }
     const p = child;
+    p.stopping = true;
     let done = false;
     const finish = function () {
         if (done) return;
@@ -82,9 +101,14 @@ function stopEngine(cb) {
 }
 
 function startEngine(cmd, client) {
+    const seq = ++playSeq;
     stopEngine(function () {
-        if (!cmd || !cmd.source || typeof cmd.source !== 'string') {
-            send(client, { ev: 'error', error: 'missing source' });
+        if (seq !== playSeq) return; /* a newer play came meanwhile: that one starts */
+        if (child) return;           /* (another start already spawned) */
+        const bad = checkSource(cmd && cmd.source);
+        if (bad) {
+            log('play refused: ' + bad + ' (' + String(cmd && cmd.source) + ')');
+            send(client, { ev: 'error', error: bad });
             return;
         }
         const args = ['--input', cmd.source, '--frame-file', FRAME_FILE];
@@ -105,11 +129,13 @@ function startEngine(cmd, client) {
 
         p.stdout.on('data', function (chunk) {
             outBuf += chunk.toString('utf8');
+            /* an engine being replaced or stopped may still print (a last tick): only the current one speaks */
+            const current = child === p && !p.stopping;
             let nl;
             while ((nl = outBuf.indexOf('\n')) >= 0) {
                 const line = outBuf.slice(0, nl).trim();
                 outBuf = outBuf.slice(nl + 1);
-                if (line.indexOf('MGU ') === 0) {
+                if (current && line.indexOf('MGU ') === 0) {
                     try {
                         const ev = JSON.parse(line.slice(4));
                         send(activeClient, ev);
@@ -124,9 +150,12 @@ function startEngine(cmd, client) {
         });
 
         p.on('exit', function (code, sig) {
-            if (child === p) child = null;
-            cleanupFrameFile();
-            send(activeClient, { ev: 'exit', code: code, signal: sig });
+            const wasCurrent = child === p;
+            if (wasCurrent) child = null;
+            /* the frame file belongs to whichever engine runs now: a replaced one must not delete its successor's */
+            if (wasCurrent) cleanupFrameFile();
+            /* stopped: we asked it to go (stop, a new play); otherwise it ended or died on its own */
+            send(activeClient, { ev: 'exit', code: code, signal: sig, stopped: !!p.stopping });
         });
     });
 }
@@ -173,6 +202,7 @@ function handleCommand(cmd, client) {
         if (typeof cmd.idx === 'number') writeEngine('audio_track ' + (cmd.idx | 0));
         break;
     case 'stop':
+        playSeq++; /* a play still waiting for the old engine to exit must not start after this stop */
         stopEngine(function () { send(client, { ev: 'stopped' }); });
         break;
     default:

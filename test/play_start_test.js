@@ -284,6 +284,81 @@ async function testClosedLayerComesBackWhileInFront() {
     env.app.shutdown();
 }
 
+/* The code pass: engine crash and daemon loss leave the player, pages stop at the last one, a closed LOG panel and
+ * an unchanged second cost no frame, and the text is drawn with the family asked for. */
+async function testCodePassFixes() {
+    const audio = { acquire: function (cb) { cb(null, 1); return Promise.resolve(1); }, release: function () {}, isConnected: function () { return true; } };
+    const env = makeApp(audio, 5);
+    const ev = env.app.handleDaemonEvent;
+
+    /* engine killed by a signal while playing: back to the list with the reason */
+    env.app.playFile(file());
+    await delay(20);
+    ev({ ev: 'exit', code: null, signal: 'SIGSEGV' });
+    assert.strictEqual(env.app.state.playing, false, 'a crashed engine (signal) stops playback');
+    assert.ok(/SIGSEGV/.test(env.app.state.notice), env.app.state.notice);
+
+    /* an engine the daemon stopped itself (a new play) is not a crash */
+    env.app.playFile(file());
+    await delay(20);
+    ev({ ev: 'exit', code: null, signal: 'SIGTERM', stopped: true });
+    ev({ ev: 'exit', code: 0, signal: null, stopped: true });
+    assert.strictEqual(env.app.state.playing, true, 'a replaced engine exiting does not stop the new playback');
+
+    /* a track without a codec name no longer throws half-way through open */
+    ev({ ev: 'open', w: 640, h: 360, dur: 100, audio_idx: 1, audio_tracks: [{ id: 1 }] });
+    assert.strictEqual(env.app.state.vw, 640);
+    assert.ok(/\?ch|ch/.test(env.app.state.audioLabel), 'label built without a codec: ' + env.app.state.audioLabel);
+
+    /* ticks: a frame only when the shown second changes */
+    env.app.state.osdVisible = true;
+    ev({ ev: 'tick', pos: 10.0, dur: 100 });
+    let n = env.gpu.frames;
+    ev({ ev: 'tick', pos: 10.5, dur: 100 });
+    assert.strictEqual(env.gpu.frames, n, 'the same second shown: no frame');
+    ev({ ev: 'tick', pos: 11.0, dur: 100 });
+    assert.strictEqual(env.gpu.frames, n + 1, 'a new second: one frame');
+
+    /* diag with the LOG panel closed draws nothing */
+    n = env.gpu.frames;
+    env.app.diag('x');
+    await delay(5);
+    assert.strictEqual(env.gpu.frames, n, 'a log line with the panel closed costs no frame');
+    env.app.state.debugVisible = true;
+    env.app.diag('y'); env.app.diag('z');
+    await delay(5);
+    assert.strictEqual(env.gpu.frames, n + 1, 'lines with the panel open: one coalesced frame');
+    env.app.state.debugVisible = false;
+    env.app.stopPlayback();
+
+    /* pages: Pagina > past the last page stays on it */
+    const files = [];
+    for (let i = 0; i < 9; i++) files.push({ name: 'f' + i + '.mp4', path: '/media/USB/f' + i + '.mp4', size: i, ext: 'mp4', subs: [] });
+    ev({ ev: 'usb', mounts: [{}], items: files });
+    for (let i = 0; i < 20; i++) env.app.runAction({ type: 'page', delta: 1 });
+    const last = env.app.state.page;
+    assert.ok(last >= 1 && last <= 8, 'the page stops at the last one: ' + last);
+    env.app.runAction({ type: 'page', delta: -1 });
+    assert.strictEqual(env.app.state.page, last - 1, 'one Pagina < goes back one page from the last');
+    ev({ ev: 'usb', mounts: [{}], items: files.slice(0, 1) });
+    assert.strictEqual(env.app.state.page, 0, 'a shorter list after a rescan brings the page back in range');
+    env.app.shutdown();
+
+    /* fonts: the family reaches the recorder (it used to get a string where opts go, so all text was 'label') */
+    const ui = require('../apps/idrive78_player/src/ui.js');
+    const rec = require('../apps/idrive78_player/src/record.js');
+    const seen = [];
+    const orig = rec.Recorder.prototype.text;
+    rec.Recorder.prototype.text = function (str, x, y, size, c, opts) { seen.push(opts && opts.font); return orig.apply(this, arguments); };
+    try {
+        ui.renderFrame({ screen: 'browser', files: [], hmi: 'ID7' }, 1796, 632);
+    } finally {
+        rec.Recorder.prototype.text = orig;
+    }
+    assert.ok(seen.indexOf('bold') >= 0 && seen.indexOf('num') >= 0, 'bold and num families are used: ' + seen.join(','));
+    assert.strictEqual(ui.asciiText('Ștefan și Țara — ăî'), 'Stefan si Tara - ai');
+}
+
 (async function () {
     await testVideoStartsWhenAudioRouteStalls();
     console.log('PASS  playback starts on timeout and UI leaves file browser immediately');
@@ -299,6 +374,8 @@ async function testClosedLayerComesBackWhileInFront() {
     console.log('PASS  controller (raw X_CCU): knob steps focus, press acts once, tilt WEST goes back');
     await testClosedLayerComesBackWhileInFront();
     console.log('PASS  a layer closed by the HMI back arrow comes back while the app is still in front');
+    await testCodePassFixes();
+    console.log('PASS  code pass: crash/daemon loss, page bound, frames only when needed, fonts');
 })().catch(function (err) {
     console.error(err && err.stack || err);
     process.exitCode = 1;
