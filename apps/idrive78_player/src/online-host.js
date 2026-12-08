@@ -109,7 +109,9 @@ class Host extends OnlineApp {
                 const keys = stack && typeof stack === 'object' ? Object.keys(stack) : [];
                 this._say(`host: applicationStackChanged keys=${keys.join(',') || '(empty)'}`);
                 if (!keys.length) return;
-                if (Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP')) this._shown();
+                /* ROOT_APP: the HMI shows this app. Forced, so onShown runs even when the host already
+                 * believed it visible - the layer may have been closed by a touch in the meantime. */
+                if (Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP')) this._shown(true);
                 else if (this._sawForeground) this._setVisible(false);
             });
         }
@@ -120,7 +122,7 @@ class Host extends OnlineApp {
                     if (!this._hosts[name]) {
                         this._hosts[name] = rhmi.getByName(name);
                         if (!this._hosts[name]) throw new Error(`uiDescription has no ${name}`);
-                        this._hosts[name].on('visible', (ev) => { if (isTrue(ev && ev.visible)) this._shown(); });
+                        this._hosts[name].on('visible', (ev) => { if (isTrue(ev && ev.visible)) this._shown(true); });
                     }
                 });
                 return Promise.all(states.map((name) => this._hosts[name].updateResources()));

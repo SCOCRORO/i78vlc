@@ -227,6 +227,63 @@ async function testControllerDrivesPlayer() {
     env.app.shutdown();
 }
 
+/* The HMI's back arrow (a touch outside the layer) on the app's first page: mgu-render CLOSEs the layer, the HMI has
+ * nowhere to go back to and keeps showing the app's RHMI page - only its title - with no visibility event. The
+ * layer must come back by itself while the renderer says the app is still in front, and not when the HMI moved on. */
+async function testClosedLayerComesBackWhileInFront() {
+    const audio = { acquire: function (cb) { cb(null, 1); return Promise.resolve(1); }, release: function () {}, isConnected: function () { return true; } };
+    const make = function (frontGate) {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'i78-front-'));
+        const gpu = new FakeGpu();
+        const app = startApp({ gpu: gpu, ctlSock: new FakeSocket(), carAudio: audio, dataDir: dir, skipConnect: true, reshowMs: 15 });
+        gpu.emit('ready', { w: 1920, h: 720 }, { modes: ['layer'], appArea: { x: 124, y: 88, w: 1796, h: 632 },
+            video: true, controller: true, frontGate: frontGate });
+        return { app: app, gpu: gpu };
+    };
+    const lastShow = function (gpu) { return gpu.shows[gpu.shows.length - 1]; };
+
+    /* still in front: shown again */
+    let env = make(true);
+    env.gpu.emit('state', { mode: 'layer', onScreen: true, front: true });
+    env.gpu.emit('closed');
+    env.gpu.emit('state', { mode: 'layer', onScreen: false, front: true });
+    const before = env.gpu.shows.length;
+    await delay(40);
+    assert.ok(env.gpu.shows.length > before && lastShow(env.gpu)[0] === true && lastShow(env.gpu)[1] === true,
+        'a closed layer whose app is still in front is shown again (forced SHOW)');
+    env.app.shutdown();
+
+    /* the touch took the HMI elsewhere: stays off until the next entry */
+    env = make(true);
+    env.gpu.emit('closed');
+    env.gpu.emit('state', { mode: 'layer', onScreen: false, front: false });
+    let n = env.gpu.shows.length;
+    await delay(40);
+    assert.strictEqual(env.gpu.shows.length, n, 'no re-show over the HMI when the app is no longer in front');
+    env.app.setScreenVisible(true);
+    assert.deepStrictEqual(lastShow(env.gpu), [true, true], 'the next entry still brings it back');
+    env.app.shutdown();
+
+    /* no foreground gate: cannot tell, so never re-shows on its own */
+    env = make(false);
+    env.gpu.emit('closed');
+    env.gpu.emit('state', { mode: 'layer', onScreen: false, front: true });
+    n = env.gpu.shows.length;
+    await delay(40);
+    assert.strictEqual(env.gpu.shows.length, n, 'without a foreground gate a closed layer waits for the next entry');
+    env.app.shutdown();
+
+    /* hidden by the host meanwhile: the pending re-show is cancelled */
+    env = make(true);
+    env.gpu.emit('state', { mode: 'layer', onScreen: true, front: true });
+    env.gpu.emit('closed');
+    env.app.setScreenVisible(false);
+    n = env.gpu.shows.length;
+    await delay(40);
+    assert.strictEqual(env.gpu.shows.length, n, 'leaving the app cancels the re-show');
+    env.app.shutdown();
+}
+
 (async function () {
     await testVideoStartsWhenAudioRouteStalls();
     console.log('PASS  playback starts on timeout and UI leaves file browser immediately');
@@ -240,6 +297,8 @@ async function testControllerDrivesPlayer() {
     console.log('PASS  Stop cancels pending start and releases late audio route');
     await testControllerDrivesPlayer();
     console.log('PASS  controller (raw X_CCU): knob steps focus, press acts once, tilt WEST goes back');
+    await testClosedLayerComesBackWhileInFront();
+    console.log('PASS  a layer closed by the HMI back arrow comes back while the app is still in front');
 })().catch(function (err) {
     console.error(err && err.stack || err);
     process.exitCode = 1;

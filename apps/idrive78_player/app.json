@@ -2,7 +2,7 @@
   "id": "idrive78_player",
   "title": "Video Player",
   "description": "Universal USB & network video player for iDrive 7 and iDrive 8 with hardware decoding and car speaker audio",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "vendor": "SCOC",
   "loggingId": "OAV1",
   "iconGlyph": "VP",

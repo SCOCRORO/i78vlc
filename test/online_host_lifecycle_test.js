@@ -91,6 +91,9 @@ setTimeout(() => {
         assert.ok(logs.some((line) => line.indexOf('RHMI screen ready') >= 0));
         assert.strictEqual(shownCalls, 1, 'the tile shows the app once');
         rhmi.emit('applicationStackChanged', { ROOT_APP: true });
+        await tick();
+        /* ROOT_APP re-shows even when the host believes it visible: a touch may have closed the layer meanwhile */
+        assert.strictEqual(shownCalls, 2, 'ROOT_APP shows the app again (forced)');
         rhmi.emit('applicationStackChanged', { OTHER_APP: true });
         assert.ok(logs.some((line) => line.indexOf('applicationStackChanged keys=ROOT_APP') >= 0),
             'foreground stack transitions must be observable');
@@ -106,10 +109,10 @@ setTimeout(() => {
          * says the app is on screen again. onShown must run anyway, or the layer never comes back. */
         lastApp.emit('changeVisibility', { visible: true });
         await tick();
-        assert.strictEqual(shownCalls, 2, 'changeVisibility true shows the app again');
+        assert.strictEqual(shownCalls, 3, 'changeVisibility true shows the app again');
         await host._onEntryPointExecute('entry-uuid');
         await tick();
-        assert.strictEqual(shownCalls, 3, 'every tap on the tile shows the app again, visible before or not');
+        assert.strictEqual(shownCalls, 4, 'every tap on the tile shows the app again, visible before or not');
         console.log('PASS  OAP background start -> foreground entry point initializes RHMI and renderer');
         console.log('PASS  a re-opened app is shown again (changeVisibility true and every tile tap)');
     })().catch((e) => {

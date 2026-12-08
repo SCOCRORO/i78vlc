@@ -14,7 +14,7 @@ const { createSafetyGuard } = require('./safety.js');
 const ui = require('./ui.js');
 
 /* Shown in the LOG panel, so a photo of it says which build runs. Bumped with the package version. */
-const APP_VERSION = '0.1.13';
+const APP_VERSION = '0.1.14';
 const CTL_SOCK = process.env.IDRIVE78_CTL_SOCK || '/run/idrive78-player/ctl.sock';
 const VIDEO_ID = 1;
 const FRAME_FILE = process.env.IDRIVE78_FRAME_FILE || '/dev/shm/mgu-video-idrive78';
@@ -173,6 +173,13 @@ function startApp(deps) {
     let audioEngineRestartTimer = null;
     let screenVisible = true;
     let closedByHmi = false;
+    /* The HMI shows the app's page (host onShown/onHidden), apart from screenVisible (our layer on screen): a touch
+     * outside the layer closes it (CLOSED) while the page stays, e.g. the HMI's back arrow on the app's first page. */
+    let hostVisible = true;
+    let frontGate = false;      /* the renderer knows which app the HMI has in front (X_READY caps 4) */
+    let rendererFront = null;   /* X_STATE front: the HMI's ROOT_APP is this app */
+    let reshowTimer = null;
+    const RESHOW_AFTER_CLOSE_MS = typeof deps.reshowMs === 'number' ? deps.reshowMs : 700;
     let gpuBox = { x: 0, y: 76, w: boxW, h: boxH };
 
     const carAudio = deps.carAudio || createCarAudio({
@@ -739,7 +746,8 @@ function startApp(deps) {
                 state.nv12 = !!info.videoNv12;
                 diag('renderer ready ' + state.hmi + ' layer=' + boxW + 'x' + boxH +
                     ' video=' + (info.video ? 'yes' : 'no') + (state.nv12 ? ' nv12' : '') +
-                    ' ccu=' + (info.controller ? 'yes' : 'NO'));
+                    ' ccu=' + (info.controller ? 'yes' : 'NO') + ' front=' + (info.frontGate ? 'yes' : 'NO'));
+                frontGate = !!info.frontGate;
                 gpu.place({ x: box.x, y: box.y, w: box.w, h: box.h, scale: 1, ox: 0, oy: 0 });
                 if (screenVisible) {
                     gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
@@ -836,28 +844,66 @@ function startApp(deps) {
         }
     });
 
+    /* The layer back on screen: SHOW (forced: mgu-render keeps a closed or silent layer off until SHOW, even when
+     * the client believes it is shown), the touch claim, the controller, a frame and a keepalive. */
+    function enterScreen() {
+        closedByHmi = false;
+        screenVisible = true;
+        safety.setVisible(true);
+        if (!gpu.ready) return;
+        gpu.show(true, true);
+        gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
+        gpu.grab(true);
+        redraw();
+        if (typeof gpu.alive === 'function') gpu.alive();
+    }
+
+    function cancelReshow() {
+        if (reshowTimer) { clearTimeout(reshowTimer); reshowTimer = null; }
+    }
+
+    /* After CLOSED: the touch went to the HMI. If the HMI still shows this app a moment later (its back arrow on
+     * the app's first page has nowhere to go, a tap on the status bar), nothing else will bring the layer back -
+     * the page did not change, so no visibility event comes - and the user sees only the RHMI title. Show it
+     * again then, as the idrive7 kit does. Only where the renderer knows the app in front: without that gate a
+     * re-show could cover the HMI menu the touch opened. */
+    function scheduleReshow() {
+        cancelReshow();
+        if (!frontGate || shuttingDown) return;
+        reshowTimer = setTimeout(function () {
+            reshowTimer = null;
+            if (!closedByHmi || !hostVisible || rendererFront !== true || shuttingDown) return;
+            diag('HMI still shows the app after CLOSED: layer shown again');
+            enterScreen();
+        }, RESHOW_AFTER_CLOSE_MS);
+        if (reshowTimer.unref) reshowTimer.unref();
+    }
+
     gpu.on('closed', function () {
         /* mgu-render hides a layer app whose surface the HMI closed (a touch outside the app's claims) and keeps
-         * it off until the app sends SHOW again. The app is off screen now, so say so; the next onShown (tile,
-         * changeVisibility true) forces the layer back. */
+         * it off until the app sends SHOW again. */
         diag('renderer CLOSED app surface', 'warn');
         closedByHmi = true;
         screenVisible = false;
         safety.setVisible(false);
         if (state.playing) stopPlayback();
+        scheduleReshow();
     });
 
     gpu.on('state', function (ev) {
         if (!ev) return;
+        rendererFront = !!ev.front;
         diag('renderer state mode=' + String(ev.mode) +
             ' onScreen=' + String(!!ev.onScreen) + ' front=' + String(!!ev.front));
         /* In front but not on screen while we believe we are visible: mgu-render hid the layer (an app silent
-         * for 3 s is taken for hung) and only SHOW puts it back. Not after an HMI touch closed us: then the HMI
-         * is in control and the next onShown brings the layer back. */
+         * for 3 s is taken for hung) and only SHOW puts it back. */
         if (ev.front && !ev.onScreen && screenVisible && !closedByHmi && gpu.ready) {
             gpu.show(true, true);
             if (typeof gpu.alive === 'function') gpu.alive();
         }
+        /* Closed by a touch and the HMI has (or has again) this app in front: re-show after the settle delay. */
+        if (closedByHmi && ev.front && hostVisible) scheduleReshow();
+        else if (closedByHmi && !ev.front) cancelReshow();
     });
 
     gpu.on('renderer-error', function (message) {
@@ -886,29 +932,25 @@ function startApp(deps) {
         redraw: redraw,
         diag: diag,
         setScreenVisible: function (vis) {
-            screenVisible = !!vis;
-            diag('RHMI screen ' + (screenVisible ? 'VISIBLE' : 'HIDDEN'));
-            safety.setVisible(screenVisible);
-            if (!gpu.ready) return;
-            if (screenVisible) {
-                /* Every entry into the app re-shows the layer: mgu-render keeps a layer app off after the HMI
-                 * closed it (SHOW is what brings it back) and hides one that was silent, so SHOW must go out even
-                 * when the client believes the layer is already shown. */
-                closedByHmi = false;
-                gpu.show(true, true);
-                gpu.claim([{ x: 0, y: 0, w: boxW, h: boxH }]);
-                gpu.grab(true);
-                redraw();
-                if (typeof gpu.alive === 'function') gpu.alive();
-            } else {
-                gpu.show(false);
-                gpu.claim([]);
-                gpu.grab(false);
+            hostVisible = !!vis;
+            diag('RHMI screen ' + (hostVisible ? 'VISIBLE' : 'HIDDEN'));
+            cancelReshow();
+            if (hostVisible) {
+                /* Every entry into the app re-shows the layer (see enterScreen). */
+                enterScreen();
+                return;
             }
+            screenVisible = false;
+            safety.setVisible(false);
+            if (!gpu.ready) return;
+            gpu.show(false);
+            gpu.claim([]);
+            gpu.grab(false);
         },
         setBox: function (w, h) { boxW = w; boxH = h; state.hmi = w >= 2400 ? 'ID8' : 'ID7'; },
         shutdown: function () {
             shuttingDown = true;
+            cancelReshow();
             safety.stop();
             if (keepaliveTimer) { clearInterval(keepaliveTimer); keepaliveTimer = null; }
             if (osdTimer) { clearTimeout(osdTimer); osdTimer = null; }
