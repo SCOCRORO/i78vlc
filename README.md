@@ -136,7 +136,7 @@ echo "node --check OK"
 Repository-ul folosește layout-ul **Catalog Release** (`catalog` + release-urile `<id>@<version>` publicate cu `python3 tools/publish_github.py`), deoarece binarul C++ nativ `idrive78-player-engine` nu se compilează pe mașină.
 
 1. În MGU Store (pe mașină sau din pagina Phone Access), adaugă sursa GitHub **`scocroro/i78vlc`** (canal **Releases / Catalog**).
-2. Deoarece repo-ul `SCOCRORO/i78vlc` este **privat**, autentifică sursa în MGU Store (*Sign in with GitHub* cu aplicația GitHub `mgu-store` autorizată pe org `SCOCRORO`, sau *Add token* cu un Personal Access Token read-only cu acces la `SCOCRORO/i78vlc`).
+2. Repo-ul `SCOCRORO/i78vlc` este **public**: sursa nu cere autentificare. **Nu** adăuga repo-ul ca sursă *Branch / Repository*: binarul nativ al motorului nu este în git (doar în release-uri), așa că instalarea din branch nu poate livra `idrive78-player-d`.
 3. Instalează **`idrive78_player`** din Store *(trage automat dependența `idrive78-player-d`)*.
 4. **Pe iDrive 8 (`oap-mainapp21`):** dacă aplicația nou instalată nu apare imediat în Apps (din cauza mecanismului `nextStart`), dă un **reboot unității** (ține apăsat butonul de volum ~30s).
 5. Pune fișierele video de test pe un stick USB (FAT32/exFAT) și deschide aplicația.

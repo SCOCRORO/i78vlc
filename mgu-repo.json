@@ -6,7 +6,7 @@
       "kind": "app",
       "path": "apps/idrive78_player",
       "title": "SCOC Video",
-      "description": "Universal USB, Wi-Fi and network video player (VLC-style) with hardware decoding, subtitles and native car audio.",
+      "description": "SCOC Video: USB video player for iDrive 7 and iDrive 8, hardware decoding, sound on the car speakers.",
       "mguHmi": ["ID7", "ID8"],
       "mguLocalOnly": true
     },
@@ -15,7 +15,7 @@
       "kind": "tool",
       "path": "native/idrive78-player-d",
       "title": "SCOC Video Engine",
-      "description": "Native FFmpeg/MSDK video & SmartX ALSA audio engine, USB scanner and companion receiver.",
+      "description": "Native FFmpeg/MSDK video and SmartX ALSA audio engine, read-only USB scanner. Install from the Releases catalog (the engine binary is not in git).",
       "mguHmi": ["ID7", "ID8"]
     }
   ]
